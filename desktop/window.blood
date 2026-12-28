@@ -1,0 +1,87 @@
+/// 原生窗口（2.7.78）：三平台都用**系统原生窗口 + 系统 WebView** 承载 Web 端，不经过浏览器。
+///
+/// - Linux：GTK3 窗口 + WebKitGTK 4.1 WebView
+/// - macOS：NSWindow + WKWebView
+/// - Windows：Win32 窗口 + WebView2
+///
+/// 宿主只负责把 `dist` 起在 `http://127.0.0.1:<端口>/`；窗口由 `native/` 下的 C / ObjC 垫片创建，
+/// 两者通过 `package.blood` 的 `ffi` 块链接。`blood_desktop_webview_open` 必须在进程主线程调用
+/// （macOS 的 AppKit 硬性要求），所以服务跑在 fork 里、窗口占住主线程。
+namespace desktop
+
+/// 原生窗口的 C ABI（`native/webview_linux.c` / `webview_mac.m` / `webview_win.cpp`）。
+///
+/// 开窗只能在进程主线程调用（macOS 的 AppKit 硬性要求），所以**不**标 shareable。
+pub extern service WebviewSys {
+    @target(os = "linux", os = "macos", os = "windows")
+    fn open(url: [u8], title: [u8], data_dir: [u8], width: u32, height: u32) -> i32 =
+        "blood_desktop_webview_open"
+}
+
+/// 关窗请求的 C ABI：三个平台的实现都是线程安全的
+/// （GTK `g_idle_add` / macOS `dispatch_async` / Win32 `PostMessage`），所以标 shareable，
+/// 可以从 fork 里调用——服务出错或无人值守冒烟时由它把窗口关掉。
+pub shareable extern service WebviewCloseSys {
+    @target(os = "linux", os = "macos", os = "windows")
+    fn request_close() -> i32 = "blood_desktop_webview_request_close"
+}
+
+/// C ABI 的结果码（与 `native/webview_abi.h` 一致）。
+pub const WINDOW_OK: i32 = 0i32
+pub const WINDOW_ERR_UNSUPPORTED: i32 = -1i32
+pub const WINDOW_ERR_INVALID_ARG: i32 = -2i32
+pub const WINDOW_ERR_FAILED: i32 = -3i32
+
+/// 窗口尺寸的上下限（C 侧同样校验，两边保持一致）。
+pub const MIN_WINDOW_WIDTH: u32 = 320u32
+pub const MIN_WINDOW_HEIGHT: u32 = 240u32
+pub const MAX_WINDOW_WIDTH: u32 = 16384u32
+pub const MAX_WINDOW_HEIGHT: u32 = 16384u32
+
+/// 开窗参数。
+pub struct WindowOptions {
+    /// 要加载的地址；只允许本机回环（宿主只监听 127.0.0.1）。
+    pub url: str
+    /// 原生窗口标题。
+    pub title: str
+    /// WebView 数据目录（localStorage / IndexedDB）；空串表示用平台默认位置。
+    pub data_dir: str
+    pub width: u32 = 1280u32
+    pub height: u32 = 860u32
+}
+
+/// 只允许本机回环地址：窗口里不该加载别处的东西。
+pub fn is_loopback_url(url: str) -> bool {
+    url.starts_with("http://127.0.0.1:") || url.starts_with("http://localhost:")
+}
+
+/// 校验开窗参数；`.None` 表示可以开，否则是给用户看的错误文案。
+pub fn validate_window(opts: WindowOptions) -> Option<str> {
+    if !is_loopback_url(opts.url) {
+        return .Some("窗口只加载本机回环地址，收到：${opts.url}")
+    }
+    if opts.title == "" {
+        return .Some("窗口标题不能为空")
+    }
+    if opts.width < MIN_WINDOW_WIDTH || opts.width > MAX_WINDOW_WIDTH {
+        return .Some("窗口宽度 ${opts.width} 超出 ${MIN_WINDOW_WIDTH}–${MAX_WINDOW_WIDTH}")
+    }
+    if opts.height < MIN_WINDOW_HEIGHT || opts.height > MAX_WINDOW_HEIGHT {
+        return .Some("窗口高度 ${opts.height} 超出 ${MIN_WINDOW_HEIGHT}–${MAX_WINDOW_HEIGHT}")
+    }
+    .None
+}
+
+/// 把 C ABI 的结果码翻译成给用户看的一句话。
+pub fn window_status_message(code: i32) -> str {
+    if code == WINDOW_OK {
+        return "窗口已关闭"
+    }
+    if code == WINDOW_ERR_UNSUPPORTED {
+        return "当前平台没有可用的原生 WebView（需要 WebKitGTK 4.1 / WKWebView / WebView2）"
+    }
+    if code == WINDOW_ERR_INVALID_ARG {
+        return "原生窗口参数被拒绝"
+    }
+    "原生窗口创建失败（没有可用的显示会话，或 WebView 初始化失败）"
+}

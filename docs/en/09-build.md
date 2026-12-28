@@ -108,6 +108,57 @@ A native WebView shell is included; the built artifact is `android/deepseek-unre
 - The APK is signed with `xiaohuangbo.jks`, alias `xiaohuangbo`, versionCode 293;
 - **The Python backend is not executed inside the APK**: `android/assets/backend` bundles the `mcp-server` and EasyJailbreak sources for reference only; the lab still needs a backend on a PC or server, with its endpoint set to `http://<PC-IP>:8765/mcp`. The phone page origin is `http://127.0.0.1:18765`, which the backend already allows.
 
+### Desktop (Windows / macOS / Linux, since 2.7.78)
+
+The desktop host is a native executable written in [Blood](https://github.com/anomalyco/blood) (sources in `desktop/`): it serves the `pnpm build` output on `http://127.0.0.1:<port>/` (a free port is picked by default) and then opens a **native system window** whose content is the **system's own WebView** — not a browser, no address bar and no tabs. Linux is a GTK3 window + WebKitGTK 4.1, macOS is NSWindow + WKWebView and Windows is a Win32 window + WebView2; the three shims implement the same C ABI (`blood_desktop_webview_open` / `blood_desktop_webview_request_close`) and are linked through the `ffi` block of `package.blood`.
+
+Build and package:
+
+```sh
+# 1) install Blood (Linux x86-64 / macOS arm64; use install.ps1 on Windows)
+curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh
+export PATH="$HOME/.blood/bin:$PATH"
+
+# 2) build the web output + the desktop host and package it (artifacts in desktop-dist/)
+pnpm install
+node scripts/build-desktop.mjs --archive
+```
+
+The artifact directory `deepseek-unrestricted-desktop-<version>-<platform>/` holds the executable, `web/` (a copy of dist) and `README.txt`; macOS additionally gets `DeepSeek Unrestricted.app` (executable in `Contents/MacOS`, assets in `Contents/Resources/web`).
+
+Add `--formats` to get system installers — the same staging directory is handed to `scripts/package-desktop.mjs` for a second packaging pass:
+
+```sh
+# Linux: .deb + .rpm + .pkg.tar.zst (needs dpkg-deb / rpmbuild / tar+zstd)
+node scripts/build-desktop.mjs --archive --formats deb,rpm,pkg.tar.zst
+
+# Windows: NSIS installer (needs makensis)
+node scripts/build-desktop.mjs --archive --formats exe
+
+# macOS: .pkg (uses the system pkgbuild)
+node scripts/build-desktop.mjs --archive --formats pkg
+```
+
+The three Linux packages share one layout: the app lives in `/opt/deepseek-unrestricted-desktop/`, `/usr/bin/deepseek-unrestricted-desktop` is a symlink to it (the host resolves its web root from `/proc/self/exe`, so it still finds `<real dir>/web` through the symlink), plus `/usr/share/applications/deepseek-unrestricted-desktop.desktop` and a hicolor 512 icon. Artifacts: `deepseek-unrestricted-desktop_<version>_amd64.deb`, `deepseek-unrestricted-desktop-<version>-1.x86_64.rpm`, `deepseek-unrestricted-desktop-<version>-1-x86_64.pkg.tar.zst`, `deepseek-unrestricted-desktop-<version>-windows-x64-setup.exe`, `deepseek-unrestricted-desktop-<version>-macos-arm64.pkg`.
+
+CI builds all three platforms in `.github/workflows/release-desktop.yml` (manual trigger) on ubuntu-latest / macos-latest / windows-latest, producing an archive plus a system package per platform and attaching all of them to the Release; **the Windows WebView2 SDK is downloaded from NuGet into `desktop/vendor/webview2` by the build script (not committed)**, **Linux CI additionally installs `libwebkit2gtk-4.1-dev` plus `rpm` and `zstd`**, Windows CI installs NSIS via chocolatey, and macOS uses the system `pkgbuild`; desktop binaries are not code-signed, so the workflow needs no secrets.
+
+Running it:
+
+- Run the executable: it opens the native window, and the host exits when the window closes (exit code 0).
+- `--no-window`: start the local server without opening a native window (useful with no graphical session or unattended); the address is printed, and Ctrl-C / SIGTERM stops it with a 2 s graceful drain.
+- `--web <dir>`: pick the web root (default order: `<exe dir>/web`, `<exe dir>/../Resources/web`, `<exe dir>/../web`, `./dist`, `./web`; the `DEEPSEEK_UNRESTRICTED_WEB` environment variable also works; the directory must contain `index.html`, otherwise the host exits with code 2).
+- `--data-dir <dir>`: pick the WebView data directory (default: Linux `$XDG_DATA_HOME/deepseek-unrestricted/webview`, macOS `~/Library/Application Support/deepseek-unrestricted/webview`, Windows `%LOCALAPPDATA%\deepseek-unrestricted\webview`; ignored on macOS) — the desktop app's localStorage / IndexedDB stays isolated from the browser version.
+- `--port <port>` (default 0 = automatic), `--width` / `--height` (default 1280×860), `--close-after <seconds>` (request a window close and exit after N seconds, for unattended smoke runs), `-h/--help`, `-V/--version`.
+- Static server: GET and HEAD only (everything else 405), 404 for missing assets, ETag / 304 / Range / HEAD support, a 256 MiB per-file buffer cap, path traversal blocked (dot-segment 404 → SPA fallback, encoded traversal 400), `index.html` fallback for paths whose last segment has no extension, and the health endpoint `GET /__desktop/health` → 200 `ok`.
+- Threading model: opening the window must happen on the process main thread and blocks until the window closes, so the static server runs in a fork while the window owns the main thread; once the window closes an atomic flag is set and the server tick drains and exits.
+
+Runtime requirements: Linux needs libwebkit2gtk-4.1 plus GTK3 and a graphical session (with no X11 / Wayland the window cannot open, use `--no-window`); macOS 15+ (WKWebView ships with the system); Windows 10/11 needs the Edge WebView2 Runtime.
+
+Requirements: Linux x86-64-v3 + glibc 2.27+ + Clang 16+; macOS 15+ arm64 + Xcode Command Line Tools; Windows 10/11 x86-64 (experimental, needs Clang 16+, lld-link, MSVC Build Tools and the Windows SDK). Blood is pre-alpha and makes no compatibility promises before 1.0; the compiler version is pinned to `0.0.25` in `package.blood`.
+
+Known limits and unverified items: the window is a native system window, but its content is rendered by the system WebView (the UI is not rewritten with native GUI widgets); WebKitGTK on Linux has no WebGPU, so in-browser WebLLM local models are unavailable (the same limitation as the APK); no code signing (first launch may warn about an unknown developer / SmartScreen); the WebView2 SDK download needs network access; **the macOS / Windows shims are source-level implementations only and could not be compiled and verified on this machine**.
+
 ---
 
 ---

@@ -115,6 +115,57 @@ DSH go 是 `go-deepseek` 仓库 `cmd/dsh-go` 的构建产物（aarch64 静态 Go
 - APK 使用 `xiaohuangbo.jks`、别名 `xiaohuangbo` 签名，versionCode 293；
 - **Python 后端不会在 APK 内执行**：`android/assets/backend` 只打包 `mcp-server` 与 EasyJailbreak 源码供参考；实验台仍需在电脑或服务器上运行后端，并在「实验台」里把地址改为 `http://<电脑IP>:8765/mcp`。手机页面的 Origin 是 `http://127.0.0.1:18765`，已在后端允许来源内。
 
+### 桌面端（Windows / macOS / Linux，2.7.78 起）
+
+桌面端宿主是用 [Blood](https://github.com/anomalyco/blood) 写的原生可执行文件（源码在 `desktop/`）：它把 `pnpm build` 的产物起在本地 `http://127.0.0.1:<端口>/`（默认自动挑空闲端口），然后打开**系统原生窗口**，窗口里是**系统自带的 WebView**——不是浏览器，没有地址栏和标签页。Linux 是 GTK3 窗口 + WebKitGTK 4.1，macOS 是 NSWindow + WKWebView，Windows 是 Win32 窗口 + WebView2；三份垫片实现同一个 C ABI（`blood_desktop_webview_open` / `blood_desktop_webview_request_close`），通过 `package.blood` 的 `ffi` 块链接。
+
+构建与打包：
+
+```sh
+# 1) 安装 Blood（Linux x86-64 / macOS arm64；Windows 用 install.ps1）
+curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh
+export PATH="$HOME/.blood/bin:$PATH"
+
+# 2) 构建 Web 产物 + 桌面宿主并打包（产物在 desktop-dist/）
+pnpm install
+node scripts/build-desktop.mjs --archive
+```
+
+产物目录 `deepseek-unrestricted-desktop-<版本>-<平台>/` 里是可执行文件 + `web/`（dist 拷贝）+ `README.txt`；macOS 额外产出 `DeepSeek Unrestricted.app`（`Contents/MacOS` 放可执行文件、`Contents/Resources/web` 放资源）。
+
+需要系统安装包时加 `--formats`，同一份暂存目录会交给 `scripts/package-desktop.mjs` 二次打包：
+
+```sh
+# Linux：.deb + .rpm + .pkg.tar.zst（需要 dpkg-deb / rpmbuild / tar+zstd）
+node scripts/build-desktop.mjs --archive --formats deb,rpm,pkg.tar.zst
+
+# Windows：NSIS 安装包（需要 makensis）
+node scripts/build-desktop.mjs --archive --formats exe
+
+# macOS：.pkg（用系统自带的 pkgbuild）
+node scripts/build-desktop.mjs --archive --formats pkg
+```
+
+Linux 三个包的布局一致：本体装到 `/opt/deepseek-unrestricted-desktop/`，`/usr/bin/deepseek-unrestricted-desktop` 是指向它的符号链接（宿主按 `/proc/self/exe` 解析 Web 资源根，走符号链接也能找到 `<真实目录>/web`），另有 `/usr/share/applications/deepseek-unrestricted-desktop.desktop` 与 hicolor 512 图标。产物：`deepseek-unrestricted-desktop_<版本>_amd64.deb`、`deepseek-unrestricted-desktop-<版本>-1.x86_64.rpm`、`deepseek-unrestricted-desktop-<版本>-1-x86_64.pkg.tar.zst`、`deepseek-unrestricted-desktop-<版本>-windows-x64-setup.exe`、`deepseek-unrestricted-desktop-<版本>-macos-arm64.pkg`。
+
+CI 用 `.github/workflows/release-desktop.yml`（手动触发）在 ubuntu-latest / macos-latest / windows-latest 三平台构建，每个平台产出「压缩包 + 系统包」并全部挂到 Release；**Windows 的 WebView2 SDK 由构建脚本从 NuGet 下载到 `desktop/vendor/webview2`（不入库）**，**Linux CI 额外安装 `libwebkit2gtk-4.1-dev` 与 `rpm`、`zstd`**，Windows CI 用 chocolatey 装 NSIS，macOS 用系统自带的 `pkgbuild`；桌面端不做代码签名，workflow 不需要任何 Secret。
+
+运行与参数：
+
+- 直接执行可执行文件即可开窗；窗口关闭后宿主自动退出（退出码 0）。
+- `--no-window`：只起本地服务、不开原生窗口（无图形会话或无人值守时用），终端会打印服务地址，Ctrl-C / SIGTERM 结束（优雅排空 2 秒）。
+- `--web <目录>`：指定 Web 资源目录（默认依次找 `<可执行文件目录>/web`、`<可执行文件目录>/../Resources/web`、`<可执行文件目录>/../web`、`./dist`、`./web`，也可用环境变量 `DEEPSEEK_UNRESTRICTED_WEB`；目录里必须有 `index.html`，找不到退出码 2）。
+- `--data-dir <目录>`：指定 WebView 数据目录（默认 Linux `$XDG_DATA_HOME/deepseek-unrestricted/webview`、macOS `~/Library/Application Support/deepseek-unrestricted/webview`、Windows `%LOCALAPPDATA%\deepseek-unrestricted\webview`；macOS 上被忽略）——桌面端与浏览器版的 localStorage / IndexedDB 互相隔离。
+- `--port <端口>`（默认 0 = 自动）、`--width` / `--height`（默认 1280×860）、`--close-after <秒>`（开窗 N 秒后自动请求关窗并退出，无人值守冒烟用）、`-h/--help`、`-V/--version`。
+- 静态服务：只放行 GET 与 HEAD（其它方法 405）、缺失资源 404、支持 ETag / 304 / Range / HEAD、单文件缓冲上限 256 MiB、路径穿越被挡住（点段 404 → SPA 回退、编码穿越 400）、最后一段无扩展名的路径回退 `index.html`、自检端点 `GET /__desktop/health` → 200 `ok`。
+- 线程模型：开窗必须在进程主线程调用并阻塞到窗口关闭，所以静态服务跑在 fork 里、窗口占住主线程；窗口关闭后置位原子标志，服务 tick 看到就排空退出。
+
+运行时要求：Linux 需要 libwebkit2gtk-4.1 与 GTK3 以及图形会话（无 X11 / Wayland 时开不了窗口，用 `--no-window`）；macOS 15+（WKWebView 系统自带）；Windows 10/11 需要 Edge WebView2 Runtime。
+
+前置条件：Linux x86-64-v3 + glibc 2.27+ + Clang 16+；macOS 15+ arm64 + Xcode Command Line Tools；Windows 10/11 x86-64（实验性，需 Clang 16+、lld-link、MSVC Build Tools、Windows SDK）。Blood 处于 pre-alpha，1.0 之前不保证向后兼容，编译器版本在 `package.blood` 里钉死 `0.0.25`。
+
+已知限制与未验证项：窗口是系统原生窗口，但内容由系统 WebView 渲染（不是原生 GUI 控件重写）；Linux 的 WebKitGTK 没有 WebGPU，浏览器内 WebLLM 本地模型不可用（与 APK 同款限制）；无代码签名（首次启动可能提示「未知开发者」/ SmartScreen）；WebView2 SDK 需联网下载；**macOS / Windows 的垫片只做了源码级实现，本机无法编译验证**。
+
 ---
 
 ---

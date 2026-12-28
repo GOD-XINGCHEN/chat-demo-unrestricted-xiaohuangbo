@@ -1,0 +1,44 @@
+/// 静态资源服务：把构建好的 Web 端（dist）当成一个 SPA 提供给本地窗口。
+namespace desktop
+
+/// 桌面端自检端点：脚本或窗口可以用它确认宿主还活着。
+pub const HEALTH_PATH: str = "/__desktop/health"
+
+/// 单文件缓冲上限：仓库里的 unkernel 镜像单个文件接近 80 MB，不能用默认的 16 MiB。
+pub const MAX_FILE_BYTES: u64 = 268_435_456u64
+
+/// 路径最后一段带扩展名就算「资源文件」；不带（`/settings`、`/chat/42`）就回退到 index.html。
+pub fn looks_like_asset(path: str) -> bool {
+    let segs = path.split("/")
+    let n = segs.len()
+    if n == 0u64 {
+        return false
+    }
+    segs[n - 1u64].contains(".")
+}
+
+/// 只读静态应用：GET / HEAD 走 `http.serve_file`，SPA 路由回退到 index.html。
+/// 不注册通配路由——未匹配的请求照样进 `handle`，这里按路径直接服务，等价于全站兜底。
+pub layer StaticApp(move root: str): http.App needs { std.sys.Fs } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/", 0u32)?
+        b.add(.Head, "/", 1u32)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        let method = req.method()
+        if !(method is .Get) && !(method is .Head) {
+            return http.Response.wrong_method("GET, HEAD")
+        }
+        let path = std.bytes.to_str(req.path()) ?? "/"
+        if path == HEALTH_PATH {
+            return http.Response.text(200u16, "ok\n")
+        }
+        let opts = http.FileOptions { max_buffered_bytes: MAX_FILE_BYTES }
+        let first = http.serve_file(std.path.OsPath.from_str(root.clone()), path, req, opts)
+        if first.status == 404u16 && !looks_like_asset(path) {
+            return http.serve_file(std.path.OsPath.from_str(root.clone()), "/index.html", req, opts)
+        }
+        first
+    }
+}

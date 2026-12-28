@@ -1,0 +1,15 @@
+/// 版本与名字：与仓库 package.json 的 version 保持一致。
+/// scripts/build-desktop.mjs 会校验，不一致直接失败，避免两处版本号漂移。
+namespace desktop
+
+/// 进程名（也是可执行文件名）。
+pub const APP_NAME: str = "deepseek-unrestricted"
+
+/// 与 package.json 的 version 一致。
+pub const APP_VERSION: str = "2.7.78"
+
+/// 覆盖 Web 资源目录的环境变量。
+pub const ENV_WEB: str = "DEEPSEEK_UNRESTRICTED_WEB"
+
+/// 原生窗口标题。
+pub const WINDOW_TITLE: str = "DeepSeek Unrestricted"

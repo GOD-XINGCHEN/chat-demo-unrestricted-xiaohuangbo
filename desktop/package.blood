@@ -1,0 +1,56 @@
+/// 桌面端宿主（2.7.78）：用 Blood 写的原生可执行文件，把构建好的 Web 端跑在**系统原生窗口**里。
+///
+/// 打包后的目录长这样：
+///   deepseek-unrestricted(.exe)   ← 本程序
+///   web/                          ← `pnpm build` 的产物（dist 拷贝）
+/// macOS 的 .app 包里则是 Contents/MacOS/<可执行文件> + Contents/Resources/web。
+///
+/// 窗口由 `native/` 下的 C / ObjC / C++ 垫片创建（GTK3+WebKitGTK / NSWindow+WKWebView / Win32+WebView2），
+/// 全部是**系统原生窗口 + 系统 WebView**，不经过任何浏览器。
+Package {
+    name: "desktop"
+    version: "2.7.78"
+    // Blood 处于 pre-alpha、1.0 前不保证向后兼容：钉死写这份代码时的编译器，
+    // 免得 CI 装到更新的版本后 API 变了编不过。
+    toolchain: "0.0.25"
+    entry: "desktop.main"
+    // Windows 可执行文件带版本信息与图标（PE VERSIONINFO），不需要 rc.exe / ffi。
+    windows: Windows {
+        icon: "icon.ico"
+        product: "DeepSeek Unrestricted"
+        description: "DeepSeek Unrestricted 桌面端宿主"
+        company: "xiaohuangbo"
+        copyright: "Copyright (c) 2026 Xiaohuangbo"
+    }
+    deps: [
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    grants: [
+        Grant { via: ["http", "schedule"], caps: [.Clock] }
+        Grant { via: ["http", "tls"], caps: [.Fs] }
+        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
+    ]
+    ffi: Ffi {
+        symbols: ["blood_desktop_webview_*"]
+        common: Link { include_dirs: ["native"] }
+        linux: Link {
+            c_sources: ["native/webview_linux.c"]
+            c_flags: ["-std=c11", "-Wall", "-Wextra"]
+            // 系统 WebView：WebKitGTK 4.1 + GTK3（垫片自带最小原型，不依赖头文件路径）
+            libs: ["webkit2gtk-4.1", "gtk-3", "gobject-2.0", "glib-2.0"]
+        }
+        macos: Link {
+            c_sources: ["native/webview_mac.m"]
+            c_flags: ["-fobjc-arc", "-Wall", "-Wextra"]
+            frameworks: ["Cocoa", "WebKit", "Foundation"]
+        }
+        windows: Link {
+            // WebView2 SDK 由 scripts/build-desktop.mjs 下载到 vendor/webview2（不入库）
+            c_sources: ["native/webview_win.cpp"]
+            c_flags: ["-std=c++20", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-Wall", "-Wextra"]
+            include_dirs: ["native", "vendor/webview2/include"]
+            lib_dirs: ["vendor/webview2/lib/x64"]
+            libs: ["WebView2LoaderStatic", "user32", "ole32", "oleaut32", "uuid", "gdi32", "shell32"]
+        }
+    }
+}

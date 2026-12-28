@@ -1,0 +1,73 @@
+namespace desktop
+
+test "显式目录与环境变量排在打包布局之前" {
+    let cands = root_candidates("/opt/app", .Some("/custom"), .Some("/env"))
+    assert cands.len() == 7u64
+    assert cands[0] == "/custom"
+    assert cands[1] == "/env"
+    assert cands[2] == "/opt/app/web"
+    assert cands[3] == "/opt/app/../Resources/web"
+    assert cands[4] == "/opt/app/../web"
+    assert cands[5] == "dist"
+    assert cands[6] == "web"
+}
+
+test "取不到可执行文件目录时只剩开发布局" {
+    let cands = root_candidates("", .None, .None)
+    assert cands.len() == 2u64
+    assert cands[0] == "dist"
+    assert cands[1] == "web"
+}
+
+test "选第一个含 index.html 的目录" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/b/web")?
+        std.sys.write_text("/b/web/index.html", "<html></html>")?
+        let picked = pick_root(["/a/web", "/b/web", "dist"])
+        let .Some(dir) = picked else {
+            assert false
+            return
+        }
+        assert dir == "/b/web"
+    }
+}
+
+test "一个候选都没有 index.html 时返回 None" {
+    provide { std.sys.MemFs } {
+        let picked = pick_root(["/a/web", "/b/web"])
+        assert picked is .None
+    }
+}
+
+test "默认数据目录按平台取用户数据目录" {
+    let linux = default_data_dir(.Linux, .Some("/home/u"), .None, .None)
+    let .Some(linux_dir) = linux else {
+        assert false
+        return
+    }
+    assert linux_dir == "/home/u/.local/share/deepseek-unrestricted/webview"
+
+    let xdg = default_data_dir(.Linux, .Some("/home/u"), .Some("/data"), .None)
+    let .Some(xdg_dir) = xdg else {
+        assert false
+        return
+    }
+    assert xdg_dir == "/data/deepseek-unrestricted/webview"
+
+    let mac = default_data_dir(.MacOs, .Some("/Users/u"), .None, .None)
+    let .Some(mac_dir) = mac else {
+        assert false
+        return
+    }
+    assert mac_dir == "/Users/u/Library/Application Support/deepseek-unrestricted/webview"
+
+    let win = default_data_dir(.Windows, .None, .None, .Some("C:/Users/u/AppData/Local"))
+    let .Some(win_dir) = win else {
+        assert false
+        return
+    }
+    assert win_dir == "C:/Users/u/AppData/Local/deepseek-unrestricted/webview"
+
+    assert default_data_dir(.Linux, .None, .None, .None) is .None
+    assert default_data_dir(.Wasm, .Some("/home/u"), .None, .None) is .None
+}

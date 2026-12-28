@@ -1,0 +1,89 @@
+/// 路径解析：可执行文件在哪、Web 资源根在哪、WebView 数据目录在哪。
+namespace desktop
+
+/// WebView 数据目录的叶子名（localStorage / IndexedDB 落在这里，与浏览器版隔离）。
+pub const DATA_DIR_LEAF: str = "deepseek-unrestricted/webview"
+
+/// 可执行文件所在目录；取不到时返回空串（此时只剩开发布局的候选）。
+pub fn exe_dir() -> str needs { std.sys.Process } {
+    let path = try {
+        std.sys.Process.self_path()?
+    } catch {
+        std.sys.IoError { .. } => return ""
+    }
+    std.path.parent(path) ?? ""
+}
+
+/// 按优先级列出 Web 资源根候选：显式参数 > 环境变量 > 打包布局 > 开发布局。
+pub fn root_candidates(exe: str, explicit: Option<str>, env_web: Option<str>) -> Vec<str> {
+    let out: Vec<str> = []
+    if explicit is .Some(dir) {
+        out.push(dir.clone())
+    }
+    if env_web is .Some(dir) {
+        out.push(dir.clone())
+    }
+    if exe != "" {
+        out.push(std.path.join(exe, "web"))
+        // macOS .app：Contents/MacOS/<exe> → Contents/Resources/web
+        out.push(std.path.join(exe, "../Resources/web"))
+        out.push(std.path.join(exe, "../web"))
+    }
+    out.push("dist")
+    out.push("web")
+    out
+}
+
+/// 选出第一个含 index.html 的候选目录；一个都没有就返回 `.None`。
+pub fn pick_root(cands: Vec<str>) -> Option<str> needs { std.sys.Fs } {
+    for i in 0..cands.len() {
+        let dir = cands[i].clone()
+        let index = std.path.join(dir, "index.html")
+        let found = try {
+            std.sys.Fs.exists(index)?
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        if found {
+            return .Some(dir)
+        }
+    }
+    .None
+}
+
+/// 各平台的 WebView 数据目录：Linux 用 XDG 数据目录，macOS 用 Application Support，
+/// Windows 用 LOCALAPPDATA；环境变量缺失时返回 `.None`，由调用方退到当前目录。
+pub fn default_data_dir(os: std.os.Os, home: Option<str>, xdg_data: Option<str>, local_app_data: Option<str>) -> Option<str> {
+    if os is .Linux {
+        if xdg_data is .Some(dir) {
+            return .Some(std.path.join(dir, DATA_DIR_LEAF))
+        }
+        if home is .Some(dir) {
+            return .Some(std.path.join(dir, ".local/share/$DATA_DIR_LEAF"))
+        }
+        return .None
+    }
+    if os is .MacOs {
+        if home is .Some(dir) {
+            return .Some(std.path.join(dir, "Library/Application Support/$DATA_DIR_LEAF"))
+        }
+        return .None
+    }
+    if os is .Windows {
+        if local_app_data is .Some(dir) {
+            return .Some(std.path.join(dir, DATA_DIR_LEAF))
+        }
+        return .None
+    }
+    .None
+}
+
+/// 建目录（含上级）；失败不致命，返回是否成功。
+pub fn ensure_dir(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.make_dir_all(path)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}

@@ -1,0 +1,371 @@
+name: Build Desktop & Release
+
+# 手动触发：在 ubuntu / macos / windows 三个 runner 上各打一套桌面端分发包
+# （压缩包 + 系统包），并创建 / 更新 GitHub Release。
+#
+# 每个平台产出：
+#   Linux   .tar.gz + .deb + .rpm + .pkg.tar.zst
+#   macOS   .tar.gz + .pkg（pkgbuild，系统自带）
+#   Windows .zip + -setup.exe（NSIS 安装包）
+#
+# 不需要任何签名 Secret：桌面端不做代码签名（没有 Apple Developer ID，也没有 Authenticode 证书），
+# 所以本 workflow 只用 runner 自带的 GITHUB_TOKEN，不需要 KEYSTORE_BASE64 / KS_PASS 之类的仓库 Secret。
+# 代价：用户首次启动时系统会提示「未知开发者」/ SmartScreen，手动放行即可。
+#
+# 更新日志：.github/release-notes/<tag>.md（也接受去掉或加上 v 前缀的写法），
+# 例如 .github/release-notes/2.7.78.md。找不到文件会在构建之前直接失败（prepare 作业），
+# 不会发出没有日志的 Release。
+#
+# Blood 工具链（https://github.com/anomalyco/blood）：
+#   Linux   x86-64-v3 + glibc 2.27+ + Clang 16+
+#   macOS   15+ arm64 + Xcode Command Line Tools
+#   Windows 10/11 x86-64（实验性）：Clang 16+、lld-link、MSVC Build Tools、Windows SDK
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release 标签（留空 = package.json 的版本号，例如 2.7.78）"
+        required: false
+        default: ""
+        type: string
+      notes_path:
+        description: "更新日志文件（留空 = .github/release-notes/<tag>.md）"
+        required: false
+        default: ""
+        type: string
+      draft:
+        description: "创建为草稿 Release"
+        required: false
+        default: false
+        type: boolean
+      prerelease:
+        description: "标记为预发布"
+        required: false
+        default: false
+        type: boolean
+      skip_release:
+        description: "只构建桌面端压缩包、不创建 Release（验证流水线用）"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-desktop-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  # 先校验输入再花时间构建：日志缺失时几秒内失败，而不是等三个平台都打完才发现没日志。
+  prepare:
+    name: Resolve release notes
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      tag: ${{ steps.notes.outputs.tag }}
+      notes: ${{ steps.notes.outputs.path }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Resolve release notes
+        id: notes
+        env:
+          TAG_INPUT: ${{ inputs.tag }}
+          NOTES_INPUT: ${{ inputs.notes_path }}
+          SKIP_RELEASE: ${{ inputs.skip_release }}
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          TAG="${TAG_INPUT:-$VERSION}"
+          if [ "$SKIP_RELEASE" = "true" ]; then
+            echo "==> skip_release=true：只构建，不解析更新日志（tag 仍取 $TAG）"
+            {
+              echo "tag=$TAG"
+              echo "path="
+            } >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          BASE="${TAG#v}"
+          if [ -n "$NOTES_INPUT" ]; then
+            CANDIDATES=("$NOTES_INPUT")
+          else
+            CANDIDATES=(
+              ".github/release-notes/$TAG.md"
+              ".github/release-notes/$BASE.md"
+              ".github/release-notes/v$BASE.md"
+            )
+          fi
+          NOTES=""
+          for candidate in "${CANDIDATES[@]}"; do
+            if [ -f "$candidate" ]; then
+              NOTES="$candidate"
+              break
+            fi
+          done
+          if [ -z "$NOTES" ]; then
+            echo "::error::找不到更新日志文件：${CANDIDATES[*]}"
+            exit 1
+          fi
+          echo "==> tag: $TAG"
+          echo "==> 更新日志: $NOTES"
+          {
+            echo "tag=$TAG"
+            echo "path=$NOTES"
+          } >> "$GITHUB_OUTPUT"
+
+  build:
+    name: Build ${{ matrix.platform }}
+    needs: prepare
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      # 编译器版本已在 desktop/package.blood 里钉死并按钉死版本安装；
+      # 万一不一致，也不要在无终端的 CI 里提问（能自动下载就自动下载）。
+      BLOOD_TOOLCHAIN_AUTO: '1'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+            platform: linux-x64
+            formats: deb,rpm,pkg.tar.zst
+          - os: macos-latest
+            platform: macos-arm64
+            formats: pkg
+          - os: windows-latest
+            platform: windows-x64
+            formats: exe
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.6.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      # Blood 安装脚本装到 $HOME/.blood/bin；当前步骤 export 之外还要写进 GITHUB_PATH，
+      # 否则后面的 node scripts/build-desktop.mjs 找不到 blood。
+      # 装哪个版本必须跟着 desktop/package.blood 的 toolchain 走：CI 无终端时 blood 不会
+      # 自动下载钉死版本，Windows 上工具链下载更是不可用。
+      - name: 读取钉死的 Blood 版本
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^[[:space:]]*toolchain:[[:space:]]*"\([^"]*\)".*/\1/p' desktop/package.blood | head -n 1)
+          if [ -z "$version" ]; then
+            echo "::error::desktop/package.blood 里没有 toolchain 钉死版本"
+            exit 1
+          fi
+          echo "BLOOD_VERSION=$version" >> "$GITHUB_ENV"
+          echo "==> 钉死的 Blood 版本：$version"
+
+      - name: Install Blood (Linux / macOS)
+        if: runner.os != 'Windows'
+        run: |
+          set -euo pipefail
+          curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh
+          sh install.sh --version "$BLOOD_VERSION"
+          export PATH="$HOME/.blood/bin:$PATH"
+          echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+          blood --version
+
+      - name: Ensure Clang 16+ (Linux / macOS)
+        if: runner.os != 'Windows'
+        run: |
+          set -euo pipefail
+          if ! command -v clang >/dev/null 2>&1; then
+            if [ "$RUNNER_OS" = "Linux" ]; then
+              echo "==> 没找到 clang，用 apt 装一个（Blood 需要 Clang 16+）"
+              sudo apt-get update
+              sudo apt-get install -y clang
+            else
+              echo "::error::macOS 镜像里没有 clang（需要 Xcode Command Line Tools）"
+              exit 1
+            fi
+          fi
+          clang --version | sed -n '1p'
+
+      - name: Install Blood (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.ps1' -OutFile install.ps1
+          powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Version $env:BLOOD_VERSION
+          $bin = Join-Path $HOME '.blood\bin'
+          if (-not (Test-Path $bin)) { throw "Blood 安装后找不到 $bin" }
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          $env:PATH = "$bin;$env:PATH"
+          blood --version
+
+      - name: Ensure Clang 16+ and MSVC Build Tools (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command clang -ErrorAction SilentlyContinue)) {
+            Write-Host '==> 没找到 clang，用 chocolatey 装 LLVM（Blood 需要 Clang 16+ 与 lld-link）'
+            choco install llvm -y --no-progress
+            $llvmBin = 'C:\Program Files\LLVM\bin'
+            if (Test-Path $llvmBin) {
+              $llvmBin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+              $env:PATH = "$llvmBin;$env:PATH"
+            }
+          }
+          if (-not (Get-Command clang -ErrorAction SilentlyContinue)) {
+            throw '装完 LLVM 仍然找不到 clang（Blood 需要 Clang 16+）'
+          }
+          clang --version
+          # MSVC Build Tools / Windows SDK：windows-latest 镜像自带，这里只做一次存在性检查。
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          if (Test-Path $vswhere) {
+            $vc = & $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+            if (-not $vc) { throw '镜像里没有 MSVC Build Tools（Microsoft.VisualStudio.Component.VC.Tools.x86.x64）' }
+            Write-Host "==> MSVC: $vc"
+          } else {
+            Write-Host '::warning::找不到 vswhere.exe，跳过 MSVC Build Tools 检查'
+          }
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # 宿主自己的单元测试（闸门 / 路径解析 / 开窗参数 / SPA 回退），与 Web 端测试互不干扰。
+      - name: Blood 单元测试
+        run: |
+          set -euo pipefail
+          cd desktop
+          blood test
+
+      # 宿主链接系统 WebView：Linux 需要 WebKitGTK 4.1 的开发包（.so 符号链接 + 头文件不需要，
+      # 垫片自带最小原型，但链接要 .so）；macOS 的 WebKit 框架与 Windows 的 WebView2 SDK
+      # 由系统 / 构建脚本（scripts/build-desktop.mjs）提供。
+      #
+      # 额外装打包工具：rpm 提供 rpmbuild（.deb 用的 dpkg-deb 随 dpkg 自带），
+      # zstd 是 .pkg.tar.zst 的压缩器。
+      - name: 安装系统 WebView 开发包（Linux）
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev rpm zstd
+
+      # macOS 的 pkgbuild 随系统自带（/usr/bin/pkgbuild），不需要额外安装。
+      - name: 安装 NSIS（Windows）
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command makensis -ErrorAction SilentlyContinue)) {
+            Write-Host '==> 没找到 makensis，用 chocolatey 装 NSIS（Windows 安装包用）'
+            choco install nsis -y --no-progress
+          }
+          $nsis = 'C:\Program Files (x86)\NSIS\makensis.exe'
+          if (-not (Test-Path $nsis)) { throw "装完 NSIS 仍然找不到 $nsis" }
+          $nsis | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+          Write-Host "==> makensis: $nsis"
+
+      # 脚本内部会跑 pnpm build（Web 端）→ blood build（宿主）→ 组装目录 → tar.gz / zip
+      # → 系统包（Linux: deb/rpm/pkg.tar.zst；Windows: NSIS 安装包；macOS: pkg）。
+      - name: Build desktop package
+        run: node scripts/build-desktop.mjs --archive --formats "${{ matrix.formats }}"
+
+      - name: Upload package artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: deepseek-unrestricted-desktop-${{ matrix.platform }}
+          path: |
+            desktop-dist/*.tar.gz
+            desktop-dist/*.zip
+            desktop-dist/*.deb
+            desktop-dist/*.rpm
+            desktop-dist/*.pkg.tar.zst
+            desktop-dist/*.pkg
+            desktop-dist/*-setup.exe
+          if-no-files-found: error
+          retention-days: 7
+
+  release:
+    name: Create or update GitHub Release
+    needs: [prepare, build]
+    if: ${{ !inputs.skip_release }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write # 创建 Release 与上传资产
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download archives
+        uses: actions/download-artifact@v4
+        with:
+          pattern: deepseek-unrestricted-desktop-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.prepare.outputs.tag }}
+          NOTES: ${{ needs.prepare.outputs.notes }}
+          DRAFT: ${{ inputs.draft }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          ASSETS=(release-assets/*)
+          if [ ${#ASSETS[@]} -eq 0 ]; then
+            echo "::error::没有下载到任何桌面端压缩包"
+            exit 1
+          fi
+          flags=(--draft="$DRAFT" --prerelease="$PRERELEASE")
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "==> Release $TAG 已存在：更新日志并覆盖资产"
+            gh release edit "$TAG" --title "$TAG" --notes-file "$NOTES" "${flags[@]}"
+            gh release upload "$TAG" "${ASSETS[@]}" --clobber
+          else
+            echo "==> 创建 Release $TAG"
+            gh release create "$TAG" "${ASSETS[@]}" \
+              --target "$GITHUB_SHA" \
+              --title "$TAG" \
+              --notes-file "$NOTES" \
+              "${flags[@]}"
+          fi
+          # 逐个核对资产确实挂在 Release 上（不用 grep -q：提前退出会让管道在 pipefail 下误判）。
+          # 资产清单按平台写死，不再校验总数：以后加格式只改 EXPECTED，不会误报。
+          VERSION="${TAG#v}"
+          EXPECTED=(
+            "deepseek-unrestricted-desktop-$VERSION-linux-x64.tar.gz"
+            "deepseek-unrestricted-desktop_${VERSION}_amd64.deb"
+            "deepseek-unrestricted-desktop-$VERSION-1.x86_64.rpm"
+            "deepseek-unrestricted-desktop-$VERSION-1-x86_64.pkg.tar.zst"
+            "deepseek-unrestricted-desktop-$VERSION-macos-arm64.tar.gz"
+            "deepseek-unrestricted-desktop-$VERSION-macos-arm64.pkg"
+            "deepseek-unrestricted-desktop-$VERSION-windows-x64.zip"
+            "deepseek-unrestricted-desktop-$VERSION-windows-x64-setup.exe"
+          )
+          UPLOADED="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+          MISSING=0
+          for name in "${EXPECTED[@]}"; do
+            if ! grep -Fxq "$name" <<< "$UPLOADED"; then
+              echo "::error::Release $TAG 上没有找到资产 $name"
+              MISSING=1
+            fi
+          done
+          if [ "$MISSING" -ne 0 ]; then
+            echo "::error::期望 ${#EXPECTED[@]} 个资产，实际 ${#ASSETS[@]} 个：${ASSETS[*]}"
+            exit 1
+          fi
+          URL="$(gh release view "$TAG" --json url --jq .url)"
+          echo "### Release: $URL" >> "$GITHUB_STEP_SUMMARY"

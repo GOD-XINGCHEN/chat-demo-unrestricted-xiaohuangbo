@@ -1,0 +1,16 @@
+namespace desktop
+
+test "带扩展名算资源，路由路径走 SPA 回退" {
+    assert looks_like_asset("/static/js/main.js") == true
+    assert looks_like_asset("/favicon.png") == true
+    assert looks_like_asset("/unkernel/assets/a.wasm") == true
+    assert looks_like_asset("/settings") == false
+    assert looks_like_asset("/chat/42") == false
+    assert looks_like_asset("/") == false
+    assert looks_like_asset("/a/b/") == false
+}
+
+test "自检端点与缓冲上限" {
+    assert HEALTH_PATH == "/__desktop/health"
+    assert MAX_FILE_BYTES == 268_435_456u64
+}

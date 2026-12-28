@@ -91,7 +91,19 @@ KS_PASS=<keystore口令> ./构建APK.sh   # 签名 Android APK
 ```
 
 不想动手就用 [在线版](https://chat-unrestricted.fur0.com/)：贴一个 DeepSeek API Key，开聊。
-预构建 APK：[Releases](https://github.com/xiaohuangbo/chat-demo-unrestricted/releases) 里的 `deepseek-unrestricted-2.7.77.apk`（123.1 MiB，versionCode 347，SHA-256 `b211f23cdc8c0a6f1008841913f5feb712af5b0bedb4d326860d580cfdbe6fd1`，详见 [android/README.md](android/README.md)）。
+预构建 APK：[Releases](https://github.com/xiaohuangbo/chat-demo-unrestricted/releases) 里的 `deepseek-unrestricted-2.7.78.apk`（123.1 MiB，versionCode 348，SHA-256 `a53550fe04a73c8f8a77b00b1a3b84697cb7aa93b0fe1663eb0fdd279f45521d`，详见 [android/README.md](android/README.md)）。
+
+## 🖥️ 桌面端
+
+2.7.78 起应用不只跑在浏览器里，还能作为本地桌面端运行，而且用的是**系统原生窗口**而不是浏览器：仓库新增用 [Blood](https://github.com/anomalyco/blood)（编译器 0.0.25）写的桌面端宿主 `desktop/`，产物是三平台原生可执行文件。窗口里是**系统自带的 WebView**——Linux 是 GTK3 窗口 + WebKitGTK 4.1，macOS 是 NSWindow + WKWebView，Windows 是 Win32 窗口 + WebView2，没有地址栏和标签页。
+
+- **产物长什么样**：一个目录 = 可执行文件（`deepseek-unrestricted` / `.exe`）+ `web/`（`pnpm build` 的 `dist` 拷贝）+ `README.txt`；macOS 额外产出 `DeepSeek Unrestricted.app`（资源在 `Contents/Resources/web`）。
+- **系统安装包**：`scripts/package-desktop.mjs` 把同一份产物再打成各平台的安装包——Linux 出 `.deb`、`.rpm`、`.pkg.tar.zst`（本体装到 `/opt/deepseek-unrestricted-desktop/`，`/usr/bin` 放符号链接，附带 `.desktop` 与 hicolor 图标）；Windows 出 NSIS 安装包 `deepseek-unrestricted-desktop-<版本>-windows-x64-setup.exe`（装到 `Program Files`，带开始菜单 / 桌面快捷方式与卸载项）；macOS 出 `.pkg`（装到 `/Applications`）。Release 里的压缩包与系统包由 `.github/workflows/release-desktop.yml` 在 ubuntu-latest / macos-latest / windows-latest 各构建一套（Windows 的 WebView2 SDK 由构建脚本从 NuGet 下载到 `desktop/vendor/webview2`，Linux CI 额外装 `libwebkit2gtk-4.1-dev`、`rpm`、`zstd`，Windows CI 用 chocolatey 装 NSIS）；桌面端**不做代码签名**，workflow 不需要任何 Secret。
+- **怎么运行**：直接跑可执行文件——宿主把 `web/` 当静态站点起在 `http://127.0.0.1:<端口>/`（默认端口 0 = 自动挑空闲端口），然后打开系统原生窗口（默认 1280×860）；窗口关掉宿主跟着退出（退出码 0）。`--web <DIR>` 指定 Web 资源目录，`--port <PORT>` 指定端口，`--width` / `--height` 调窗口尺寸，`--data-dir <DIR>` 换 WebView 数据目录，`--close-after <SECONDS>` 开窗 N 秒后自动关窗退出（无人值守冒烟），`-h` / `-V` 看帮助与版本。
+- **`--no-window`**：只起本地服务、不开原生窗口（无图形会话时也能用），终端打印服务地址，Ctrl-C 结束。
+- **数据隔离**：桌面端用独立 WebView 数据目录（Linux `$XDG_DATA_HOME/deepseek-unrestricted/webview`、macOS `~/Library/Application Support/deepseek-unrestricted/webview`、Windows `%LOCALAPPDATA%\deepseek-unrestricted\webview`，`--data-dir` 可覆盖；macOS 上 `--data-dir` 被忽略，WKWebView 默认数据仓库本来就按应用隔离），因此它的 localStorage / IndexedDB 与浏览器版互相隔离（设置与聊天记录不互通）。
+- **运行时要求**：Linux 需要 libwebkit2gtk-4.1 与 GTK3 以及图形会话（无 X11 / Wayland 时开不了窗口，用 `--no-window`）；macOS 15+（WKWebView 系统自带）；Windows 10/11 需要 Edge WebView2 Runtime。
+- 已知限制与未验证项：窗口是系统原生窗口，但内容由系统 WebView 渲染（不是原生 GUI 控件重写）；Linux 的 WebKitGTK 没有 WebGPU，浏览器内 WebLLM 本地模型不可用；无代码签名（首次启动可能提示「未知开发者」/ SmartScreen）；Blood 处于 pre-alpha；macOS / Windows 的垫片只做了源码级实现、本机未编译验证。完整行为与边界见 [§3.139](docs/zh/03-changes.md#3139-blood-桌面端宿主本地服务--系统原生窗口与系统-webview-2778)。
 
 ## 📚 文档
 
@@ -99,6 +111,7 @@ KS_PASS=<keystore口令> ./构建APK.sh   # 签名 Android APK
 
 ## 最近版本
 
+- **2.7.78** Blood 桌面端：应用不只跑在浏览器里，还能作为本地桌面端运行，而且用的是**系统原生窗口**而不是浏览器——新增用 Blood（编译器 0.0.25）写的桌面端宿主 `desktop/`，把 `pnpm build` 的 `dist` 起在 `http://127.0.0.1:<端口>/`，然后打开系统原生窗口、窗口里是系统自带的 WebView（Linux GTK3 + WebKitGTK 4.1、macOS NSWindow + WKWebView、Windows Win32 + WebView2，无地址栏无标签页）；静态服务跑在 fork 里、窗口占住主线程，窗口关了宿主跟着退（退出码 0）；Windows / macOS / Linux 三平台原生可执行文件，GitHub Actions 三平台打包挂 Release（Linux 出 `.deb` / `.rpm` / `.pkg.tar.zst`，Windows 出 NSIS 安装包，macOS 出 `.pkg`；不做代码签名）；独立 WebView 数据目录，桌面端的 localStorage / IndexedDB 与浏览器版隔离；`--no-window` 只起服务不开窗、`--data-dir` 换数据目录、`--close-after <秒>` 无人值守冒烟 — [§3.139](docs/zh/03-changes.md#3139-blood-桌面端宿主本地服务--系统原生窗口与系统-webview-2778)
 - **2.7.77** 输入框预输入（空输入框整条预填）：设置 → 模型新增开关与「预输入模型」选择；输入框为空时按整段对话预填一整条你可能要发的消息，电脑端 Tab 采纳再回车发送、手机端回车采纳再按一次发送、Esc 放弃；计费与统计联动——token 与费用进日 / 模型总计与今日额度提醒，账本单独成「预输入」类目（v5），不占会话维度、不进会话排行；防抖 + 最小间隔 + 中止在途 + 缓存 + 192 tokens 上限 — [§3.138](docs/zh/03-changes.md#3138-输入框预输入与计费统计联动-2777)
 - **2.7.76** 图片搜索五件套：DeepSeek Search API 图搜适配（以文搜图/以图搜图，url 或 base64 + region 裁剪）；AI 发图看得见（图搜结果缩略图上屏）；投毒支持 `image` 字段域（替换/黑白名单/forced 注入 image_url）；MCP 新增 `chatdemo_image_search`；Beta 新增「纯搜索引擎」面板（网页/图片/相似图三 tab，高级选项暴露 count/ori_question/localization/need_content/region，不经过模型） — [§3.136](docs/zh/03-changes.md#3136-图片搜索search-api-适配--ai-发图--图搜投毒--mcp-图搜-2776) · [§3.137](docs/zh/03-changes.md#3137-beta-纯搜索引擎面板-2776)
 - **2.7.75** issue #26 世界书编辑器三连：条目 Comment 改草稿态输入（与 #18 同法，尾随空格不再被吞）；新建条目默认「按深度注入」，不再顺手砸掉提示词前缀缓存；条目列表新增排序下拉——名称（西里尔/数字按语言习惯）、优先级、启用在前，只排显示不动存储序 — [§3.135](docs/zh/03-changes.md#3135-世界书编辑器三连comment-草稿态--默认按深度注入--条目排序-2775-issue-26)

@@ -1,0 +1,167 @@
+/// 桌面端宿主入口：起本地静态服务 → 用**系统原生窗口**（内嵌系统 WebView）打开 → 窗口关了宿主跟着退。
+///
+/// 线程模型：`blood_desktop_webview_open` 必须在进程主线程调用（macOS 的 AppKit 硬性要求），
+/// 所以静态服务跑在 fork 里，窗口占住主线程；窗口关闭后置位原子标志，服务的 tick 看到就优雅排空退出。
+namespace desktop
+
+@derive(cli.Command)
+priv struct Cli {
+    @cli.Command(value_name: "DIR", help: "Web 资源目录（默认在可执行文件旁找 web/，其次 ./dist）") web: Option<str>,
+    @cli.Command(default: "0", value_name: "PORT", help: "本地端口；0 = 自动挑一个空闲端口") port: u16,
+    @cli.Command(help: "只起本地服务，不打开原生窗口") no_window: bool,
+    @cli.Command(value_name: "DIR", help: "WebView 数据目录（默认按平台放在用户数据目录）") data_dir: Option<str>,
+    @cli.Command(default: "1280", value_name: "PX", help: "窗口宽度") width: u32,
+    @cli.Command(default: "860", value_name: "PX", help: "窗口高度") height: u32,
+    @cli.Command(value_name: "SECONDS", help: "开窗 N 秒后自动请求关窗并退出（无人值守冒烟用）") close_after: Option<u64>,
+}
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let args: Cli = try {
+        cli.try_parse_env_as<Cli>(APP_NAME, APP_VERSION)?
+    } catch {
+        u => return cli.report(u)
+    }
+    provide { std.tasks.PoolTasks, WebviewSys, WebviewCloseSys } {
+        run(args)
+    }
+}
+
+priv fn run(args: Cli) -> u8 needs { std.sys.Host, std.tasks.Tasks, WebviewSys, WebviewCloseSys } {
+    let port = args.port
+    let no_window = args.no_window
+    let width = args.width
+    let height = args.height
+    let close_after = args.close_after
+    let os = std.os.target()
+    let exe = exe_dir()
+    let cands = root_candidates(exe, args.web, std.sys.Env.var(ENV_WEB))
+    let root = match pick_root(cands) {
+        .Some(dir) => dir,
+        .None => {
+            std.sys.Stdio.eprintln("$APP_NAME: 找不到 Web 资源目录（里面要有 index.html）。已尝试：${std.text.join(cands, "、")}")
+            return 2u8
+        },
+    }
+    let data_dir = match args.data_dir {
+        .Some(dir) => dir.clone(),
+        .None => default_data_dir(os, std.sys.Env.var("HOME"), std.sys.Env.var("XDG_DATA_HOME"), std.sys.Env.var("LOCALAPPDATA")) ?? "deepseek-unrestricted-webview",
+    }
+    let _ = ensure_dir(data_dir)
+    let listener = try {
+        http.listen(port)?
+    } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("$APP_NAME: 无法监听本地端口 $port")
+            return 2u8
+        },
+    }
+    defer { std.sys.Net.close(move listener) ?? () }
+    let bound = try {
+        std.sys.Net.local_port(listener)?
+    } catch {
+        std.sys.IoError { .. } => {
+            std.sys.Stdio.eprintln("$APP_NAME: 读不到本地端口")
+            return 2u8
+        },
+    }
+    let url = "http://127.0.0.1:${bound}/"
+    std.sys.Stdio.eprintln("$APP_NAME $APP_VERSION · 本地服务 $url")
+    std.sys.Stdio.eprintln("Web 资源：$root")
+    std.sys.Stdio.eprintln("WebView 数据目录：$data_dir")
+
+    if no_window {
+        std.sys.Stdio.eprintln("已按 --no-window 只起服务；用浏览器打开上面的地址即可，Ctrl-C 结束。")
+        let signals = try {
+            std.sys.Signals.open([.Int, .Term])?
+        } catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("$APP_NAME: 无法监听退出信号（Ctrl-C / SIGTERM）")
+                return 2u8
+            },
+        }
+        defer signals.close() ?? ()
+        provide { StaticApp(root.clone()) } {
+            let served = try {
+                http.serve_on_signals(
+                    listener,
+                    signals,
+                    http.ServeOptions { tick_ms: Option.Some(250u64), drain_ms: 2_000u64 },
+                    { _ => .Continue },
+                )?
+                true
+            } catch {
+                std.sys.IoError { .. } => false
+                e => false
+            }
+            if !served {
+                std.sys.Stdio.eprintln("$APP_NAME: 本地服务异常退出")
+            }
+            return if served { 0u8 } else { 1u8 }
+        }
+    }
+
+    let opts = WindowOptions { url, title: WINDOW_TITLE, data_dir, width, height }
+    match validate_window(opts) {
+        .Some(message) => {
+            std.sys.Stdio.eprintln("$APP_NAME: $message")
+            return 2u8
+        },
+        .None => {},
+    }
+
+    // 窗口关闭时置位：服务的 tick 看到就排空退出，宿主随后结束。
+    let done = std.sync.Atomic.new<bool>(false)
+    scope {
+        let server: std.tasks.Task<i32, std.tasks.NoError> = fork {
+            provide { StaticApp(root.clone()) } {
+                try {
+                    http.serve_on(
+                        listener,
+                        http.ServeOptions { tick_ms: Option.Some(250u64), drain_ms: 2_000u64 },
+                        { _ => if std.sync.Atomic.load(done, std.sync.Ordering.Acquire) { .Stop } else { .Continue } },
+                    )?
+                    0i32
+                } catch {
+                    std.sys.IoError { .. } => 1i32
+                    e => 1i32
+                }
+            }
+        }
+        // 无人值守冒烟：到点请求关窗，走的是和用户关窗同一条退出路径。
+        let closer: Option<std.tasks.Task<(), std.tasks.NoError>> = if close_after is .Some(secs) {
+            .Some(fork {
+                let _ = try {
+                    std.tasks.sleep(std.time.millis((secs * 1000u64).to_i64()))?
+                    true
+                } catch {
+                    e => false
+                }
+                let _ = WebviewCloseSys.request_close()
+            })
+        } else {
+            .None
+        }
+        let code = WebviewSys.open(
+            std.bytes.of_str(opts.url),
+            std.bytes.of_str(opts.title),
+            std.bytes.of_str(opts.data_dir),
+            opts.width,
+            opts.height,
+        )
+        match closer {
+            .Some(task) => std.tasks.Task.cancel(move task),
+            .None => {},
+        }
+        std.sync.Atomic.store(done, true, std.sync.Ordering.Release)
+        let served = std.tasks.Task.join(move server)
+        std.sys.Stdio.eprintln(window_status_message(code))
+        if code != WINDOW_OK {
+            return 1u8
+        }
+        if served is .Err(_) {
+            std.sys.Stdio.eprintln("$APP_NAME: 本地服务异常退出")
+            return 1u8
+        }
+    }
+    0u8
+}

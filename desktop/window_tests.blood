@@ -1,0 +1,44 @@
+namespace desktop
+
+test "窗口只接受本机回环地址" {
+    assert is_loopback_url("http://127.0.0.1:8080/") == true
+    assert is_loopback_url("http://localhost:9/") == true
+    assert is_loopback_url("https://example.com/") == false
+    assert is_loopback_url("file:///etc/passwd") == false
+    assert is_loopback_url("http://127.0.0.1.evil.com/") == false
+    assert is_loopback_url("") == false
+}
+
+test "开窗参数校验" {
+    let ok = WindowOptions { url: "http://127.0.0.1:1/", title: "t", data_dir: "" }
+    assert validate_window(ok) is .None
+
+    let bad_url = WindowOptions { url: "https://example.com/", title: "t", data_dir: "" }
+    assert validate_window(bad_url) is .Some(_)
+
+    let bad_title = WindowOptions { url: "http://127.0.0.1:1/", title: "", data_dir: "" }
+    assert validate_window(bad_title) is .Some(_)
+
+    let narrow = WindowOptions { url: "http://127.0.0.1:1/", title: "t", data_dir: "", width: 100u32, height: 860u32 }
+    assert validate_window(narrow) is .Some(_)
+
+    let tall = WindowOptions { url: "http://127.0.0.1:1/", title: "t", data_dir: "", width: 1280u32, height: 99999u32 }
+    assert validate_window(tall) is .Some(_)
+
+    let edge = WindowOptions { url: "http://127.0.0.1:1/", title: "t", data_dir: "", width: MIN_WINDOW_WIDTH, height: MIN_WINDOW_HEIGHT }
+    assert validate_window(edge) is .None
+}
+
+test "结果码文案" {
+    assert window_status_message(WINDOW_OK) == "窗口已关闭"
+    assert window_status_message(WINDOW_ERR_UNSUPPORTED).contains("WebView")
+    assert window_status_message(WINDOW_ERR_INVALID_ARG).contains("参数")
+    assert window_status_message(WINDOW_ERR_FAILED).contains("失败")
+}
+
+test "尺寸上下限与 C 侧一致" {
+    assert MIN_WINDOW_WIDTH == 320u32
+    assert MIN_WINDOW_HEIGHT == 240u32
+    assert MAX_WINDOW_WIDTH == 16384u32
+    assert MAX_WINDOW_HEIGHT == 16384u32
+}

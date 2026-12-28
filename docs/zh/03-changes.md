@@ -2342,6 +2342,7 @@ Android: `deepseek-unrestricted-2.7.62.apk` · versionCode 332 · 115.6 MiB · S
 - **验证**：release-76 测试覆盖 UI 接线与三语键；构建后人工冒烟。
 
 ## 3.138 输入框预输入与计费统计联动 (2.7.77)
+
 - **入口与交互**：设置 → 模型新增「输入框预输入」开关与「预输入模型」下拉（默认「跟随当前模型」，候选为内置 + 已拉取的远端云端模型，本地模型不进候选）。打开后**输入框为空时**，应用按整段对话自动预填一整条你可能要发的消息，以灰色 ghost text 显示在输入框里（占位符让位、输入框随预填高度撑开、滚动位置同步）：电脑端按 Tab 采纳、再按回车发送；手机端按回车采纳、再按一次发送；Esc 放弃当前预填。
 - **上下文**：取当前会话的可见分支（`getVisibleMessages` + `getRequestHistory`，跳过被裁剪的消息），用户提问取正文、助手回复取正文（思考块与工具块不算）；只带最近 12 条，单条截到 400 字符、总量 3000 字符，超出时从最旧的开始丢。
 - **什么时候不请求**（闸门，宁严勿松）：开关关闭、没有 API Key、没有对话上下文（新会话 / 会话里还没有消息）、已经有草稿、正在生成回复 / 导入历史 / 语音非空闲、Beta 模式、输入法组字中、选中本地模型。
@@ -2350,6 +2351,24 @@ Android: `deepseek-unrestricted-2.7.62.apk` · versionCode 332 · 115.6 MiB · S
 - **防烧钱护栏**：输入框变空 0.7 秒才发请求（防抖），两次请求至少间隔 1.5 秒，文本或上下文一变立刻中止在途请求，同一段对话的结果缓存复用（上限 20 条），单次输出上限 192 tokens、10 秒超时。
 - **输入法兜底（真机实测修复）**：部分输入法（安卓 WebView 尤甚）只派发 `compositionstart`、不派发 `compositionend`，「组字中」标志会永久停住把闸门卡死，表现为「怎么打字都没有预输入」；现在 `onChange` 里按 `event.nativeEvent.isComposing` 兜底复位——change 事件不再带 `isComposing` 就视为组字结束。
 - **验证**：release-77 测试覆盖闸门、上下文拼接、提示词、清洗、`runPredict` 请求形态与入账、账本 predict 类目与旧数据兼容、UI 接线与三语键；真浏览器实测（空输入框 → 真实接口 → ghost text → Tab 采纳 → 回车发送）后构建。
+
+## 3.139 Blood 桌面端宿主：本地服务 + 系统原生窗口与系统 WebView (2.7.78)
+
+- **入口与运行方式**：新增用 [Blood](https://github.com/anomalyco/blood)（编译器 0.0.25）写的桌面端宿主 `desktop/`（entry `desktop.main`）——应用不只跑在浏览器里，还能作为本地桌面端运行，产出 Windows / macOS / Linux 三平台原生可执行文件。它把 `pnpm build` 产出的 `dist` 当静态站点起在 `http://127.0.0.1:<端口>/`（默认端口 0 = 自动挑一个空闲端口），然后打开**系统原生窗口**，窗口里是**系统自带的 WebView**——不是浏览器，没有地址栏、没有标签页。
+- **三平台原生窗口 + 系统 WebView**：Linux 用 GTK3 窗口 + WebKitGTK 4.1 WebView（`desktop/native/webview_linux.c`，链 `webkit2gtk-4.1 / gtk-3 / gobject-2.0 / glib-2.0`）；macOS 用 NSWindow + WKWebView（`desktop/native/webview_mac.m`，链 Cocoa / WebKit / Foundation 框架）；Windows 用 Win32 窗口 + WebView2（`desktop/native/webview_win.cpp`，链 `WebView2LoaderStatic` 与 Win32 库）。三份垫片实现同一个 C ABI（`desktop/native/webview_abi.h`：`blood_desktop_webview_open` / `blood_desktop_webview_request_close`），通过 `package.blood` 的 `ffi` 块链接；Linux 垫片自带最小函数原型、不包含发行版头文件（Blood 的 Link 不支持 pkg-config，写死 include 路径跨发行版会挂）。
+- **线程模型**：`blood_desktop_webview_open` **必须在进程主线程调用**（macOS AppKit 硬性要求）并阻塞到窗口关闭；所以静态服务跑在 fork 里、窗口占住主线程；窗口关闭后置位原子标志，服务的 tick 看到就优雅排空（2 秒）退出，宿主退出码 0。`request_close` 是线程安全的（GTK `g_idle_add` / macOS `dispatch_async` / Win32 `PostMessage`），所以单独声明成 shareable 的 extern service。
+- **Web 资源根解析顺序**：`--web` > 环境变量 `DEEPSEEK_UNRESTRICTED_WEB` > `<可执行文件目录>/web` > `<可执行文件目录>/../Resources/web`（macOS .app） > `<可执行文件目录>/../web` > `./dist` > `./web`；取第一个含 `index.html` 的目录，一个都没有就退出码 2。
+- **静态服务与 SPA 回退**：Blood `http.serve_file` 提供只读静态服务，支持 ETag / 304 / Range / HEAD；最后一段不带扩展名的路径（`/settings`、`/chat/42`）在 404 时回退到 `index.html`，前端路由照常工作。
+- **闸门**：只放行 GET 与 HEAD，其它方法 405；缺失资源 404；单文件缓冲上限 256 MiB（仓库里的 unkernel 镜像单文件接近 80 MB，默认的 16 MiB 不够用）；路径穿越被挡住——点段路径 404 后走 SPA 回退、编码穿越（`%2e%2e`）直接 400；自检端点 `GET /__desktop/health` → 200 `ok`。
+- **数据隔离**：桌面端用独立 WebView 数据目录（Linux `$XDG_DATA_HOME/deepseek-unrestricted/webview`，否则 `~/.local/share/...`；macOS `~/Library/Application Support/deepseek-unrestricted/webview`；Windows `%LOCALAPPDATA%\deepseek-unrestricted\webview`），`--data-dir` 可覆盖；因此桌面端的 localStorage / IndexedDB 与浏览器版互相隔离。**macOS 上 `--data-dir` 被忽略**（WKWebView 默认数据仓库本来就按应用隔离）。
+- **CLI**：`--web <DIR>`、`--port <PORT>`（默认 0）、`--no-window`（只起服务不开窗）、`--data-dir <DIR>`（WebView 数据目录）、`--width <PX>`（默认 1280）、`--height <PX>`（默认 860）、`--close-after <SECONDS>`（开窗 N 秒后自动请求关窗并退出，无人值守冒烟用）、`-h/--help`、`-V/--version`。
+- **打包与发布**：`scripts/build-desktop.mjs` 组装「可执行文件 + `web/`（`dist` 拷贝）+ README.txt」，macOS 额外产出 `DeepSeek Unrestricted.app`（资源在 `Contents/Resources/web`）；加 `--formats` 会把同一份暂存目录交给 `scripts/package-desktop.mjs` 再打系统包（见下一条）。`.github/workflows/release-desktop.yml` 在 ubuntu-latest / macos-latest / windows-latest 三平台构建，每平台产出「压缩包 + 系统包」并全部挂到 Release。**Windows 的 WebView2 SDK 由构建脚本从 NuGet 下载到 `desktop/vendor/webview2`（不入库）**，**Linux CI 额外安装 `libwebkit2gtk-4.1-dev` 与 `rpm`、`zstd`**，Windows CI 用 chocolatey 装 NSIS，macOS 用系统自带的 `pkgbuild`；桌面端**不做代码签名**，workflow 不需要任何 Secret。
+- **系统包格式**：`scripts/package-desktop.mjs` 读 `scripts/build-desktop.mjs` 的暂存目录，按平台产出安装包——Linux 出 `.deb`（`dpkg-deb`）、`.rpm`（`rpmbuild`）、`.pkg.tar.zst`（`tar --zstd`，pacman 布局），Windows 出 NSIS 安装包 `-setup.exe`（`makensis`，写 `Program Files`、开始菜单 / 桌面快捷方式与卸载项），macOS 出 `.pkg`（`pkgbuild --component-plist`，装到 `/Applications`）。Linux 三包的布局一致：本体装到 `/opt/deepseek-unrestricted-desktop/`，`/usr/bin/deepseek-unrestricted-desktop` 是指向它的符号链接（宿主用 `/proc/self/exe` 解析 Web 资源根，符号链接下仍能正确找到 `<真实目录>/web`），另有 `/usr/share/applications/*.desktop` 与 hicolor 512 图标。产物文件名：`deepseek-unrestricted-desktop_<版本>_amd64.deb`、`deepseek-unrestricted-desktop-<版本>-1.x86_64.rpm`、`deepseek-unrestricted-desktop-<版本>-1-x86_64.pkg.tar.zst`、`deepseek-unrestricted-desktop-<版本>-windows-x64-setup.exe`、`deepseek-unrestricted-desktop-<版本>-macos-arm64.pkg`。
+- **Blood 版本与前置依赖**：Blood 编译器 0.0.25（处于 pre-alpha，1.0 前不保证向后兼容，版本在 `package.blood` 里钉死）。Linux：x86-64-v3 + glibc 2.27+ + Clang 16+，运行时需要 libwebkit2gtk-4.1 与 GTK3 以及图形会话（无 X11 / Wayland 时开不了窗口，用 `--no-window`）；macOS：15+ arm64 + Xcode Command Line Tools（WKWebView 系统自带）；Windows 10/11 x86-64 为实验性（需 Clang 16+、lld-link、MSVC Build Tools、Windows SDK，运行时需 Edge WebView2 Runtime）。
+- **验证**（本机 Linux 真跑）：`blood check` 通过；`blood test` 11/11；构建出 1.44 MB ELF（`ldd` 显示链上 `libwebkit2gtk-4.1.so.0` / `libgtk-3.so.0`）；真实原生窗口打开并渲染应用（截图：KDE 原生标题栏「DeepSeek Unrestricted」、无地址栏无标签页、侧栏与设置弹窗正常）；WebView 数据目录里出现 `localstorage/http_127.0.0.1_<端口>.localstorage` 与 `databases/indexeddb/v1/http_127.0.0.1_<端口>/…/IndexedDB.sqlite3`，证明 WebView 真的从本机服务加载了应用并初始化了存储；`--close-after 14` 冒烟：日志 `窗口已关闭`、退出码 0、无残留进程；静态服务复核：首页 200、主 bundle 与 dist 逐字节一致、SPA 路由与 index 一致、缺失资源 404、自检端点 200、HEAD 200、大文件 Range 206、ETag 命中 304、POST 405、路径穿越零泄漏。
+- **已知限制与未验证项**：窗口是系统原生窗口，但内容由系统 WebView 渲染（不是把界面重写成原生 GUI 控件）；Linux 的 WebKitGTK 没有 WebGPU，浏览器内 WebLLM 本地模型不可用（与 APK 同款限制）；无代码签名（首次启动可能提示「未知开发者」/ SmartScreen）；WebView2 SDK 需联网下载。**macOS / Windows 的垫片只做了源码级实现，本机无法编译验证。**
+
+Android: `deepseek-unrestricted-2.7.78.apk` · versionCode 348 · 123.1 MiB · SHA-256 `a53550fe04a73c8f8a77b00b1a3b84697cb7aa93b0fe1663eb0fdd279f45521d`
 
 Android: `deepseek-unrestricted-2.7.77.apk` · versionCode 347 · 123.1 MiB · SHA-256 `b211f23cdc8c0a6f1008841913f5feb712af5b0bedb4d326860d580cfdbe6fd1`
 
