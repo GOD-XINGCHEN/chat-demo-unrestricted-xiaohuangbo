@@ -4140,7 +4140,9 @@ const streamReply = async (sessionId: string, initial: AssistantMessage, request
             reminderRoleSupported ? compression : undefined,
             thinkingAsBody,
             !reminderRoleSupported,
-            historyPlan
+            historyPlan,
+            // 请求级 document 块超限时提示用户（issue #27）
+            (omitted) => showToast({ key: 'requestDocumentsLimit', params: { omitted } })
           ),
           ...toolMessages,
         ]

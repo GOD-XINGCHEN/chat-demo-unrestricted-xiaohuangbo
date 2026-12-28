@@ -2186,6 +2186,7 @@ export const zhTW: Record<keyof typeof zh, string> = {
     '目前：拆分模式 · 單個分片不超過 {limit} token，檔名帶 .partN，多個分片一起傳送。',
   attachmentsLargeTextInlineHint:
     '目前：實驗性 1M 上下文模式 · 文字不經過文件解析，直接進入 prompt；超過 1M token 會拒絕新增。',
+  requestDocumentsLimit: '請求裡的附件超過伺服器上限（最多 20 個文件塊），已自動省略較早的 {omitted} 個附件；本輪仍會照常送出。',
   attachmentsLargeTextPartsLimited: '附件分片超過單會話上限，只添加了前 {count} 個分片。',
   attachmentsLargeTextTooLarge:
     '該檔案約 {tokens} token，超過 1M 上下文上限，請改用拆分模式或縮小檔案。',
@@ -3338,6 +3339,9 @@ export const zhTW: Record<keyof typeof zh, string> = {
   changelogV2761Title: 'v2.7.61 · 2026-12',
   changelogV2761Import:
     '設定 → 資料管理 → 匯入歷史對話（覆蓋匯入與追加合併）的確認框新增「匯入選項」：① 編輯過提問或重新生成過回答的對話，可選擇匯入全部分支（預設，匯入後可切換查看各版本）或只匯入目前顯示的分支；② 可只匯入最近更新的若干個對話，留空表示全部，未匯入的對話數會在結果中註明；③ 可限制單個對話最多保留的訊息數，留空表示不限制，超出時保留最近的訊息並從一條完整的提問開始。分支開關預設開啟（匯入全部分支），另外兩項預設留空；不改動時匯入結果與之前一致。',
+  changelogV2779Title: 'v2.7.79 · 2026-12',
+  changelogV2779Documents:
+    '請求級文件塊上限：伺服器每個請求最多 20 個 document 塊，而且同一 file_id 重複引用也單獨計數。歷史輪次裡的附件每一輪都會重新下發，所以攢到 21 個就會整輪被拒（Too many documents: max 20 document blocks per request, got 21）。現在組裝 block 之前先按「保新棄舊」算預算：超出的舊附件不再生成 document 塊，提問文字、圖片塊與直接放入上下文的正文一律不動，因此不會破壞 tool_use / tool_result 配對，也不違反 latest_reminder 的相鄰約束；一條提問若只有附件、附件又全被摘掉，會連同回答一起省略，不會發出空 content 的訊息。超限時彈一次輕提示說明省略了幾個較早的附件、本輪仍照常送出，沒超限不打擾。圖片塊與內聯附件不佔這份預算。',
   changelogV2778Title: 'v2.7.78 · 2026-12',
   changelogV2778Desktop:
     'Blood 桌面端：應用不只跑在瀏覽器裡，還能作為本機桌面端執行，而且用的是系統原生視窗而不是瀏覽器。新增用 Blood（編譯器 0.0.25）寫的桌面端宿主 desktop/（entry desktop.main），把 pnpm build 產出的 dist 當靜態站點起在 http://127.0.0.1:<連接埠>/（預設連接埠 0 = 自動挑空閒連接埠），然後開啟系統原生視窗、視窗裡是系統自帶的 WebView（沒有網址列、沒有分頁，預設 1280×860）：Linux 是 GTK3 視窗 + WebKitGTK 4.1，macOS 是 NSWindow + WKWebView，Windows 是 Win32 視窗 + WebView2，三份墊片實作同一個 C ABI 並透過 package.blood 的 ffi 區塊連結。開窗必須在行程主執行緒呼叫並阻塞到視窗關閉，所以靜態服務跑在 fork 裡、視窗佔住主執行緒；視窗關了宿主跟著退（退出碼 0）。靜態服務支援 ETag / 304 / Range / HEAD，只放行 GET 與 HEAD（其它方法 405），缺失資源 404，路徑穿越被擋住（編碼穿越直接 400），單檔緩衝上限 256 MiB，/settings 這類最後一段無副檔名的路徑回退 index.html，自檢端點 GET /__desktop/health 返回 200 ok。桌面端用獨立 WebView 資料目錄（Linux XDG_DATA_HOME、macOS Application Support、Windows LOCALAPPDATA 下的 deepseek-unrestricted/webview，--data-dir 可覆蓋；macOS 上 --data-dir 被忽略），localStorage / IndexedDB 與瀏覽器版隔離。CLI：--web <DIR>、--port <PORT>（預設 0）、--no-window（只起服務不開視窗）、--data-dir <DIR>、--width <PX>（預設 1280）、--height <PX>（預設 860）、--close-after <SECONDS>（開窗 N 秒後自動請求關窗並退出，無人值守冒煙用）、-h/--help、-V/--version。scripts/package-desktop.mjs 還能把同一份產物打成系統安裝包：Linux 出 .deb / .rpm / .pkg.tar.zst（本體裝到 /opt/deepseek-unrestricted-desktop/，/usr/bin 放符號連結，附带 .desktop 與 hicolor 圖示），Windows 出 NSIS 安裝包 -setup.exe（裝到 Program Files，帶捷徑與解除安裝項），macOS 出 .pkg（裝到 /Applications）。GitHub Actions 三平台打包掛 Release（Windows 的 WebView2 SDK 建置時從 NuGet 下載，Linux CI 額外裝 libwebkit2gtk-4.1-dev、rpm、zstd，Windows CI 用 chocolatey 裝 NSIS，macOS 用系統自帶 pkgbuild），桌面端不做程式碼簽名。已知限制：視窗是系統原生視窗但內容由系統 WebView 算繪（不是原生 GUI 元件重寫），Linux 的 WebKitGTK 沒有 WebGPU（瀏覽器內 WebLLM 本機模型不可用），無程式碼簽名，Blood 處於 pre-alpha，macOS / Windows 的墊片只做了原始碼級實作、本機未編譯驗證。',

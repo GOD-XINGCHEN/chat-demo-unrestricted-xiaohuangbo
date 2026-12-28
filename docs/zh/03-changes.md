@@ -2368,6 +2368,17 @@ Android: `deepseek-unrestricted-2.7.62.apk` · versionCode 332 · 115.6 MiB · S
 - **验证**（本机 Linux 真跑）：`blood check` 通过；`blood test` 11/11；构建出 1.44 MB ELF（`ldd` 显示链上 `libwebkit2gtk-4.1.so.0` / `libgtk-3.so.0`）；真实原生窗口打开并渲染应用（截图：KDE 原生标题栏「DeepSeek Unrestricted」、无地址栏无标签页、侧栏与设置弹窗正常）；WebView 数据目录里出现 `localstorage/http_127.0.0.1_<端口>.localstorage` 与 `databases/indexeddb/v1/http_127.0.0.1_<端口>/…/IndexedDB.sqlite3`，证明 WebView 真的从本机服务加载了应用并初始化了存储；`--close-after 14` 冒烟：日志 `窗口已关闭`、退出码 0、无残留进程；静态服务复核：首页 200、主 bundle 与 dist 逐字节一致、SPA 路由与 index 一致、缺失资源 404、自检端点 200、HEAD 200、大文件 Range 206、ETag 命中 304、POST 405、路径穿越零泄漏。
 - **已知限制与未验证项**：窗口是系统原生窗口，但内容由系统 WebView 渲染（不是把界面重写成原生 GUI 控件）；Linux 的 WebKitGTK 没有 WebGPU，浏览器内 WebLLM 本地模型不可用（与 APK 同款限制）；无代码签名（首次启动可能提示「未知开发者」/ SmartScreen）；WebView2 SDK 需联网下载。**macOS / Windows 的垫片只做了源码级实现，本机无法编译验证。**
 
+## 3.140 请求级文档块上限：超过 20 个自动省略较旧附件 (2.7.79)
+
+- **问题（issue #27）**：服务端每个请求最多 20 个 `document` 块，且「同一 `file_id` 重复引用也单独计数」。历史轮次里的附件**每一轮都会重新下发**，所以聊天攒到 21 个文档块时整轮被拒：`Too many documents: max 20 document blocks per request, got 21`。
+- **修复策略：保新弃旧。** 在组装请求 block **之前**先算预算——从最新一条提问往最旧数，只保留预算内的 `document` 块，其余附件在生成 block 时直接不生成。摘的是**附件**不是**消息**：提问文字、图片块、直接放入上下文的正文一律不动，因此不会破坏 `tool_use` / `tool_result` 的成对关系，也不会违反 `latest_reminder` 必须紧跟 user 的约束。
+- **摘空了怎么办**：一条提问若只有附件、附件又全被摘掉，沿用既有的「提问是否有内容」判定，把它连同回答一起省略，不会发出 `content` 为空的消息（这是本次实现里踩到并修掉的真实缺陷，已有回归锁）。
+- **计数口径与 `reply.ts` 完全一致**：只统计 `serverId !== null && !isImage` 的附件（即真正会变成 `document` 块的那些）。图片块与「正文直接入上下文」的内联附件不占这份预算。
+- **用户可见提示**：超限时弹一次轻提示，说明省略了几个较旧的附件、本轮仍照常发送；没超限不提示，避免每轮打扰。三语均已提供文案。
+- **验证**：`tests/documents-limit.test.mjs` 10 项——纯函数覆盖（21→20、刚好 20 不改写、图片与内联不计、单条自身超限保留最前 20）、端到端覆盖（请求里 document 块恰为 20、回调数量正确、未超限不回调、摘空的历史提问连同回答一起省略且无空 content）。
+
+Android: `deepseek-unrestricted-2.7.79.apk` · versionCode 349 · 123.1 MiB · SHA-256 `9965b67452b9c35435cff81c82fecb7ef68c340a8804b5ca04d944905889f771`
+
 Android: `deepseek-unrestricted-2.7.78.apk` · versionCode 348 · 123.1 MiB · SHA-256 `a53550fe04a73c8f8a77b00b1a3b84697cb7aa93b0fe1663eb0fdd279f45521d`
 
 Android: `deepseek-unrestricted-2.7.77.apk` · versionCode 347 · 123.1 MiB · SHA-256 `b211f23cdc8c0a6f1008841913f5feb712af5b0bedb4d326860d580cfdbe6fd1`

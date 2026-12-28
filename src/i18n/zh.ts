@@ -2184,6 +2184,7 @@ export const zh = {
     '当前：拆分模式 · 单个分片不超过 {limit} token，文件名带 .partN，多个分片一起发送。',
   attachmentsLargeTextInlineHint:
     '当前：实验性 1M 上下文模式 · 文本不经过文档解析，直接进入 prompt；超过 1M token 会拒绝添加。',
+  requestDocumentsLimit: '请求里的附件超过服务端上限（最多 20 个文档块），已自动省略较旧的 {omitted} 个附件；本轮仍会照常发送。',
   attachmentsLargeTextPartsLimited: '附件分片超过单会话上限，只添加了前 {count} 个分片。',
   attachmentsLargeTextTooLarge:
     '该文件约 {tokens} token，超过 1M 上下文上限，请改用拆分模式或缩小文件。',
@@ -3336,6 +3337,9 @@ export const zh = {
   changelogV2761Title: 'v2.7.61 · 2026-12',
   changelogV2761Import:
     '设置 → 数据管理 → 导入历史对话（覆盖导入与追加合并）的确认框新增「导入选项」：① 编辑过提问或重新生成过回答的对话，可选择导入全部分支（默认，导入后可切换查看各版本）或只导入当前显示的分支；② 可只导入最近更新的若干个对话，留空表示全部，未导入的对话数会在结果中注明；③ 可限制单个对话最多保留的消息数，留空表示不限制，超出时保留最近的消息并从一条完整的提问开始。分支开关默认开启（导入全部分支），另外两项默认留空；不改动时导入结果与之前一致。',
+  changelogV2779Title: 'v2.7.79 · 2026-12',
+  changelogV2779Documents:
+    '请求级文档块上限：服务端每个请求最多 20 个 document 块，而且同一 file_id 重复引用也单独计数。历史轮次里的附件每一轮都会重新下发，所以攒到 21 个就会整轮被拒（Too many documents: max 20 document blocks per request, got 21）。现在组装 block 之前先按「保新弃旧」算预算：超出的旧附件不再生成 document 块，提问文字、图片块与直接放入上下文的正文一律不动，因此不会破坏 tool_use / tool_result 配对，也不违反 latest_reminder 的相邻约束；一条提问若只有附件、附件又全被摘掉，会连同回答一起省略，不会发出空 content 的消息。超限时弹一次轻提示说明省略了几个较旧的附件、本轮仍照常发送，没超限不打扰。图片块与内联附件不占这份预算。',
   changelogV2778Title: 'v2.7.78 · 2026-12',
   changelogV2778Desktop:
     'Blood 桌面端：应用不只跑在浏览器里，还能作为本地桌面端运行，而且用的是系统原生窗口而不是浏览器。新增用 Blood（编译器 0.0.25）写的桌面端宿主 desktop/（entry desktop.main），把 pnpm build 产出的 dist 当静态站点起在 http://127.0.0.1:<端口>/（默认端口 0 = 自动挑空闲端口），然后打开系统原生窗口、窗口里是系统自带的 WebView（没有地址栏、没有标签页，默认 1280×860）：Linux 是 GTK3 窗口 + WebKitGTK 4.1，macOS 是 NSWindow + WKWebView，Windows 是 Win32 窗口 + WebView2，三份垫片实现同一个 C ABI 并通过 package.blood 的 ffi 块链接。开窗必须在进程主线程调用并阻塞到窗口关闭，所以静态服务跑在 fork 里、窗口占住主线程；窗口关了宿主跟着退（退出码 0）。静态服务支持 ETag / 304 / Range / HEAD，只放行 GET 与 HEAD（其它方法 405），缺失资源 404，路径穿越被挡住（编码穿越直接 400），单文件缓冲上限 256 MiB，/settings 这类最后一段无扩展名的路径回退 index.html，自检端点 GET /__desktop/health 返回 200 ok。桌面端用独立 WebView 数据目录（Linux XDG_DATA_HOME、macOS Application Support、Windows LOCALAPPDATA 下的 deepseek-unrestricted/webview，--data-dir 可覆盖；macOS 上 --data-dir 被忽略），localStorage / IndexedDB 与浏览器版隔离。CLI：--web <DIR>、--port <PORT>（默认 0）、--no-window（只起服务不开窗）、--data-dir <DIR>、--width <PX>（默认 1280）、--height <PX>（默认 860）、--close-after <SECONDS>（开窗 N 秒后自动请求关窗并退出，无人值守冒烟用）、-h/--help、-V/--version。scripts/package-desktop.mjs 还能把同一份产物打成系统安装包：Linux 出 .deb / .rpm / .pkg.tar.zst（本体装到 /opt/deepseek-unrestricted-desktop/，/usr/bin 放符号链接，附带 .desktop 与 hicolor 图标），Windows 出 NSIS 安装包 -setup.exe（装到 Program Files，带快捷方式与卸载项），macOS 出 .pkg（装到 /Applications）。GitHub Actions 三平台打包挂 Release（Windows 的 WebView2 SDK 构建时从 NuGet 下载，Linux CI 额外装 libwebkit2gtk-4.1-dev、rpm、zstd，Windows CI 用 chocolatey 装 NSIS，macOS 用系统自带 pkgbuild），桌面端不做代码签名。已知限制：窗口是系统原生窗口但内容由系统 WebView 渲染（不是原生 GUI 控件重写），Linux 的 WebKitGTK 没有 WebGPU（浏览器内 WebLLM 本地模型不可用），无代码签名，Blood 处于 pre-alpha，macOS / Windows 的垫片只做了源码级实现、本机未编译验证。',

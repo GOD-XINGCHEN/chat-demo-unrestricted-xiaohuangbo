@@ -9,6 +9,7 @@ import type {
 } from '../api/types.js'
 import { translate } from '../../i18n/index.js'
 import { inlineAttachmentText } from '../attachmentLargeText.js'
+import { planDocumentBudget } from './documentBudget.js'
 import { isPoisonToolId } from '../searchPoison.js'
 import {
   toCustomToolResult,
@@ -537,7 +538,12 @@ export const toRequestMessages = (
   disguiseThinking = false,
   omitReminders = false,
   /** 注入工具的历史还原规则；null 表示按普通文本回传历史 */
-  customPlan?: CustomHistoryPlan | null
+  customPlan?: CustomHistoryPlan | null,
+  /**
+   * 请求级 document 块超限时回调被摘掉的数量（issue #27：服务端最多 20 个 document 块）。
+   * 只用于提示用户，不影响组装结果。
+   */
+  onDocumentsOmitted?: (omitted: number) => void
 ): MessageParam[] => {
   const messages: MessageParam[] = []
   let previousReminder: string | undefined
@@ -581,6 +587,18 @@ export const toRequestMessages = (
         `</conversation_summary>\n\n`
     }
   }
+  /**
+   * 请求级 document 块预算（issue #27）：服务端每个请求最多 20 个 document 块，
+   * 历史附件每轮都会重新下发，攒够就会整轮被拒。这里在组装 block 之前按「保新弃旧」
+   * 摘掉超限的附件——只摘附件、不摘消息，消息结构与 tool_use/tool_result 配对不受影响。
+   */
+  const budget = planDocumentBudget(
+    rounds.map(([user]) => user),
+    question
+  )
+  /** 取出经过文档预算改写后的提问；没被改写的原样返回 */
+  const budgeted = (message: UserMessage): UserMessage => budget.pruned.get(message.id) ?? message
+
   const takeCompressionPrefix = (): string => {
     const prefix = compressionPrefix
     compressionPrefix = ''
@@ -600,7 +618,7 @@ export const toRequestMessages = (
   {
     let previous: string | undefined
     rounds.forEach(([user, reply], index) => {
-      if (!userHasBody(user)) {
+      if (!userHasBody(budgeted(user))) {
         return
       }
       if (!omitReminders && reply.latestReminder && reply.latestReminder !== previous) {
@@ -619,11 +637,12 @@ export const toRequestMessages = (
   let pendingToolUseId: string | null = null
   rounds.forEach(([user, reply], index) => {
     // 历史提问没有文字、附件也都没有 serverId 且没有直接放入上下文的正文时，提问为空，连同回答一起省略。
-    if (!userHasBody(user)) {
+    // 注意用 budgeted(user)：文档预算可能把一条只有附件的提问摘空。
+    if (!userHasBody(budgeted(user))) {
       return
     }
     // 助手回复能否还原，取决于紧随其后的那条提问是否也按 tool_result 回传（协议要求成对出现）
-    const nextUser = rounds[index + 1]?.[0] ?? question
+    const nextUser = budgeted(rounds[index + 1]?.[0] ?? question)
     const nextUserHasBody = index + 1 < rounds.length ? userHasBody(nextUser) : true
     // 下一条提问前面要插提醒时不能还原：提醒会夹在 tool_use 与 tool_result 之间
     const nextReminder =
@@ -644,9 +663,9 @@ export const toRequestMessages = (
     appendReminder(reply.latestReminder)
     messages.push(
       toUserParam(
-        withCompressionPrefix(user),
+        withCompressionPrefix(budgeted(user)),
         pendingToolUseId !== null && customPlan
-          ? toCustomToolResult(user, pendingToolUseId, customPlan.config)
+          ? toCustomToolResult(budgeted(user), pendingToolUseId, customPlan.config)
           : undefined
       )
     )
@@ -663,9 +682,9 @@ export const toRequestMessages = (
   appendReminder(latestReminder)
   messages.push(
     toUserParam(
-      withCompressionPrefix(question),
+      withCompressionPrefix(budgeted(question)),
       pendingToolUseId !== null && customPlan
-        ? toCustomToolResult(question, pendingToolUseId, customPlan.config)
+        ? toCustomToolResult(budgeted(question), pendingToolUseId, customPlan.config)
         : undefined
     )
   )
@@ -681,6 +700,9 @@ export const toRequestMessages = (
     ) {
       messages.push(assistant)
     }
+  }
+  if (budget.omitted > 0) {
+    onDocumentsOmitted?.(budget.omitted)
   }
   return messages
 }

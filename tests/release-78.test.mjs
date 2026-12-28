@@ -18,7 +18,8 @@ const paths = read('desktop/paths.blood')
 test('版本三处一致：package.json / version.blood / package.blood', () => {
   const appVersion = /pub const APP_VERSION: str = "([^"]+)"/.exec(versionBlood)?.[1]
   const manifestVersion = /version: "([^"]+)"/.exec(packageBlood)?.[1]
-  assert.equal(pkg.version, '2.7.78', 'package.json 版本')
+  // 不写死具体版本：升版本时这三处必须同步改，测试只校验它们彼此一致
+  assert.match(pkg.version, /^2\.7\.\d+$/, 'package.json 版本号格式')
   assert.equal(appVersion, pkg.version, 'version.blood 的 APP_VERSION')
   assert.equal(manifestVersion, pkg.version, 'package.blood 的 version')
 })
