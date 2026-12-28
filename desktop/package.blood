@@ -53,7 +53,7 @@ Package {
             c_flags: ["-std=c++20", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-Wall", "-Wextra"]
             include_dirs: ["native", "vendor/webview2/include"]
             lib_dirs: ["vendor/webview2/lib/x64"]
-            libs: ["WebView2LoaderStatic", "user32", "ole32", "oleaut32", "uuid", "gdi32", "shell32"]
+            libs: ["WebView2LoaderStatic", "user32", "ole32", "oleaut32", "uuid", "gdi32", "shell32", "advapi32"]
         }
     }
 }
