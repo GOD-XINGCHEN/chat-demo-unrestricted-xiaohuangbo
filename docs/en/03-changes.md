@@ -2358,9 +2358,10 @@ Android: `deepseek-unrestricted-2.7.62.apk` · versionCode 332 · 115.6 MiB · S
 - **Request shape**: `streamMessage` with `thinking: disabled`, `temperature: 0`, `max_tokens: 64` and `tools: []`; the system prompt only asks for the continuation, and the reply is sanitized (strip code fences and wrapping quotes, drop an echoed draft, drop leading whitespace, keep the first two lines, cut to 240 characters) — an empty result shows nothing. Failures are silent, no toast.
 - **Billing and stats**: pre-fill is a real model call, so tokens and cost go to the daily / per-model totals, the hourly distribution and today's quota alerts (`noteDailyUsage`), and get their own `predict` sub-category in the usage ledger (schema bumped to v5; the reader back-fills zeros for old data, no migration). No `sessionId` is passed, so it never touches the session dimension or the session ranking — it helps you type, it is not a conversation turn. The stats dialog and the settings stats section each gain a “Pre-fill” row.
 - **Cost guards**: 0.7 s debounce after the last keystroke, at least 1.5 s between requests, in-flight requests aborted on every text change, per-text result cache (50 entries), 64-token output cap and an 8 s timeout.
+- **IME fallback (fix found by real-browser testing)**: some IMEs (Android WebView especially) fire `compositionstart` but never `compositionend`, leaving the composing flag stuck and the gate permanently closed — the symptom is “pre-fill never appears no matter how much I type”; `onChange` now resets the flag from `event.nativeEvent.isComposing`, treating a change event without `isComposing` as composition being over.
 - **Verification**: release-77 tests cover the gate, prompt, sanitizer, `runPredict` request shape and ledger entries, the predict category plus legacy compatibility, UI wiring and three-language keys; all gates green before the build.
 
-Android: `deepseek-unrestricted-2.7.77.apk` · versionCode 347 · 123.1 MiB · SHA-256 `687aedfc2557fcfc2bcf12ac367e13f378a63b5fcf246c89d6528806de46f9d7`
+Android: `deepseek-unrestricted-2.7.77.apk` · versionCode 347 · 123.1 MiB · SHA-256 `2463311409bb6df020f377c06f3cdcf74a31a82407243bad8b388d402d46d07e`
 
 Android: `deepseek-unrestricted-2.7.76.apk` · versionCode 346 · 123.1 MiB · SHA-256 `e781ec9122108dd47cfccf1700fc71bfbaf3c0a50a7cc5d0c8ca49b18f043a4d`
 

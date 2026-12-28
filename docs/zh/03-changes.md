@@ -2348,9 +2348,10 @@ Android: `deepseek-unrestricted-2.7.62.apk` · versionCode 332 · 115.6 MiB · S
 - **请求形态**：走 `streamMessage`，`thinking: disabled`、`temperature: 0`、`max_tokens: 64`、`tools: []`，系统提示词只让模型输出「后续文本」；返回后再清洗一遍（剥围栏代码块与首尾引号、去掉模型复述的原文、去掉前导空白、只留前两行、截到 240 字符），洗完为空就不显示。失败一律静默，不弹 toast。
 - **计费与统计策略**：预输入是真实模型调用，token 与费用照常进日 / 模型总计、小时分布与今日额度提醒（`noteDailyUsage`，会触发每日 Token / 费用提醒），并在用量账本里单独成 `predict` 子类目（账本结构升到 v5，读取端对旧数据补 0，无需迁移脚本）；不传 `sessionId`，因此不占会话维度、不进会话排行——它是「帮你打字」的辅助调用，不是对话的一轮。统计弹窗与设置页统计区各多一行「预输入」分类。
 - **防烧钱护栏**：停止输入 0.7 秒才发请求（防抖），两次请求至少间隔 1.5 秒，文本一变立刻中止在途请求，同一段文本的结果缓存复用（上限 50 条），单次输出上限 64 tokens、8 秒超时。
+- **输入法兜底（真机实测修复）**：部分输入法（安卓 WebView 尤甚）只派发 `compositionstart`、不派发 `compositionend`，「组字中」标志会永久停住把闸门卡死，表现为「怎么打字都没有预输入」；现在 `onChange` 里按 `event.nativeEvent.isComposing` 兜底复位——change 事件不再带 `isComposing` 就视为组字结束。
 - **验证**：release-77 测试覆盖闸门、提示词、清洗、`runPredict` 请求形态与入账、账本 predict 类目与旧数据兼容、UI 接线与三语键；门禁全绿后构建。
 
-Android: `deepseek-unrestricted-2.7.77.apk` · versionCode 347 · 123.1 MiB · SHA-256 `687aedfc2557fcfc2bcf12ac367e13f378a63b5fcf246c89d6528806de46f9d7`
+Android: `deepseek-unrestricted-2.7.77.apk` · versionCode 347 · 123.1 MiB · SHA-256 `2463311409bb6df020f377c06f3cdcf74a31a82407243bad8b388d402d46d07e`
 
 Android: `deepseek-unrestricted-2.7.76.apk` · versionCode 346 · 123.1 MiB · SHA-256 `e781ec9122108dd47cfccf1700fc71bfbaf3c0a50a7cc5d0c8ca49b18f043a4d`
 

@@ -242,6 +242,8 @@ test('UI 接线：ghost text + Tab / 手机回车 / Esc + 组字与滚动同步'
   assert.match(input, /event\.key === 'Escape'/)
   assert.match(input, /onCompositionStart=\{\(\) => setComposing\(true\)\}/)
   assert.match(input, /onCompositionEnd=\{\(\) => setComposing\(false\)\}/)
+  // 实测回归锁：输入法只派发 compositionstart 时，change 事件必须兜底复位 composing
+  assert.match(input, /if \(!\(event\.nativeEvent as InputEvent\)\.isComposing\) \{\s*setComposing\(false\)/)
   assert.match(input, /ghostRef\.current\.scrollTop = event\.currentTarget\.scrollTop/)
   const css = read('src/components/chatInput/ChatInput.module.css')
   assert.match(css, /^\.ghost \{/m)

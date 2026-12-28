@@ -590,6 +590,12 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
           onChange={(event) => {
             setText(event.target.value)
             syncCaret(event)
+            // 2.7.77 实测修复：部分输入法（安卓 WebView 尤其）只派发 compositionstart、
+            // 不派发 compositionend，composing 会永久停在 true 把预输入闸门卡死。
+            // change 事件里已经不带 isComposing，就说明组字结束了，这里兜底复位。
+            if (!(event.nativeEvent as InputEvent).isComposing) {
+              setComposing(false)
+            }
           }}
           onCompositionStart={() => setComposing(true)}
           onCompositionEnd={() => setComposing(false)}

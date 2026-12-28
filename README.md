@@ -91,7 +91,7 @@ KS_PASS=<keystore-pass> ./构建APK.sh   # signed Android APK
 ```
 
 Or just use the [live demo](https://chat-unrestricted.fur0.com/): paste a DeepSeek API key and go.
-Prebuilt APK: `deepseek-unrestricted-2.7.77.apk` in [Releases](https://github.com/xiaohuangbo/chat-demo-unrestricted/releases) (123.1 MiB, versionCode 347, SHA-256 `687aedfc2557fcfc2bcf12ac367e13f378a63b5fcf246c89d6528806de46f9d7`; see [android/README.md](android/README.md)).
+Prebuilt APK: `deepseek-unrestricted-2.7.77.apk` in [Releases](https://github.com/xiaohuangbo/chat-demo-unrestricted/releases) (123.1 MiB, versionCode 347, SHA-256 `2463311409bb6df020f377c06f3cdcf74a31a82407243bad8b388d402d46d07e`; see [android/README.md](android/README.md)).
 
 ## Docs
 
