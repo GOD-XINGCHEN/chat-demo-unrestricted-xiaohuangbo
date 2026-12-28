@@ -53,6 +53,7 @@ import {
 } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { delimiter, dirname, join, resolve } from 'node:path'
+import { nsisScript } from './lib/nsis.mjs'
 import { fileURLToPath } from 'node:url'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -372,61 +373,6 @@ StartupWMClass=deepseek-unrestricted
 `
 }
 
-function nsisScript({ version, exeName, stageDir, outPath }) {
-  // NSIS 字符串里反斜杠是转义符：路径与注册表键统一写成 \\（下面的 \\\\\\ 就是它）。
-  const esc = (value) => value.replaceAll('\\', '\\\\')
-  const iconPath = esc(join(desktopDir, 'icon.ico'))
-  return `; 由 scripts/package-desktop.mjs 生成（${PACKAGE_NAME} ${version}）
-!define APPNAME "${DISPLAY_NAME}"
-!define APPVERSION "${version}"
-!define APPEXE "${exeName}"
-!define UNINSTKEY "Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Uninstall\\\\DeepSeekUnrestricted"
-
-Name "\${APPNAME} \${APPVERSION}"
-OutFile "${esc(outPath)}"
-Icon "${iconPath}"
-UninstallIcon "${iconPath}"
-InstallDir "$PROGRAMFILES64\\\\${DISPLAY_NAME}"
-InstallDirRegKey HKLM "\${UNINSTKEY}" "InstallLocation"
-RequestExecutionLevel admin
-ShowInstDetails show
-SetCompressor /SOLID lzma
-
-Section "主程序" SecMain
-  SetOutPath "$INSTDIR"
-  File "${esc(join(stageDir, exeName))}"
-  File /r "${esc(join(stageDir, 'web'))}"
-  File "${esc(join(stageDir, 'README.txt'))}"
-
-  CreateDirectory "$SMPROGRAMS\\\\${DISPLAY_NAME}"
-  CreateShortcut "$SMPROGRAMS\\\\${DISPLAY_NAME}\\\\${DISPLAY_NAME}.lnk" "$INSTDIR\\\\\${APPEXE}"
-  CreateShortcut "$DESKTOP\\\\${DISPLAY_NAME}.lnk" "$INSTDIR\\\\\${APPEXE}"
-
-  WriteUninstaller "$INSTDIR\\\\Uninstall.exe"
-  WriteRegStr HKLM "\${UNINSTKEY}" "DisplayName" "\${APPNAME}"
-  WriteRegStr HKLM "\${UNINSTKEY}" "DisplayVersion" "\${APPVERSION}"
-  WriteRegStr HKLM "\${UNINSTKEY}" "Publisher" "xiaohuangbo"
-  WriteRegStr HKLM "\${UNINSTKEY}" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKLM "\${UNINSTKEY}" "UninstallString" "$INSTDIR\\\\Uninstall.exe"
-  WriteRegDWORD HKLM "\${UNINSTKEY}" "NoModify" 1
-  WriteRegDWORD HKLM "\${UNINSTKEY}" "NoRepair" 1
-SectionEnd
-
-; 卸载段必须叫 Uninstall：NSIS 只把名字为 Uninstall 的段编进卸载程序。
-Section "Uninstall"
-  Delete "$INSTDIR\\\\\${APPEXE}"
-  Delete "$INSTDIR\\\\README.txt"
-  Delete "$INSTDIR\\\\Uninstall.exe"
-  RMDir /r "$INSTDIR\\\\web"
-  Delete "$SMPROGRAMS\\\\${DISPLAY_NAME}\\\\${DISPLAY_NAME}.lnk"
-  RMDir "$SMPROGRAMS\\\\${DISPLAY_NAME}"
-  Delete "$DESKTOP\\\\${DISPLAY_NAME}.lnk"
-  DeleteRegKey HKLM "\${UNINSTKEY}"
-  RMDir "$INSTDIR"
-SectionEnd
-`
-}
-
 function componentPlist(appBundleName) {
   return `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -596,7 +542,19 @@ function packPacman({ rootDir, outPath, version, release }) {
 
 function packNsis({ stageDir, outPath, version, exeName, workDir }) {
   const scriptPath = join(workDir, 'installer.nsi')
-  writeFileSync(scriptPath, nsisScript({ version, exeName, stageDir, outPath }), 'utf8')
+  writeFileSync(
+    scriptPath,
+    nsisScript({
+      displayName: DISPLAY_NAME,
+      packageName: PACKAGE_NAME,
+      version,
+      exeName,
+      stageDir,
+      outPath,
+      iconPath: join(desktopDir, 'icon.ico'),
+    }),
+    'utf8',
+  )
   const tool = findTool('makensis', 'C:\\Program Files (x86)\\NSIS\\makensis.exe')
   rmSync(outPath, { force: true })
   console.log(`==> makensis → ${outPath}`)
@@ -652,10 +610,13 @@ function emitMetadata(dir, { version, release, exeName, stageDir, outDir }) {
   write(
     'nsis/installer.nsi',
     nsisScript({
+      displayName: DISPLAY_NAME,
+      packageName: PACKAGE_NAME,
       version,
       exeName,
       stageDir,
       outPath: join(outDir, `${PACKAGE_NAME}-${version}-windows-x64-setup.exe`),
+      iconPath: join(desktopDir, 'icon.ico'),
     }),
   )
   write('macos/Component.plist', componentPlist(`${DISPLAY_NAME}.app`))

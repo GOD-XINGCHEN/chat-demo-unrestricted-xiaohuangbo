@@ -43,6 +43,7 @@ import {
 } from 'node:fs'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { extractZipEntries } from './lib/unzip.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const desktopDir = join(root, 'desktop')
@@ -380,6 +381,7 @@ ${appLine}
  * package.blood 的 windows Link 指向 include/ 与 lib/x64/，SDK 体积大且与编译器无关，不入库。
  * 已就绪则跳过，CI 与本地重复构建都不会重复下载。
  */
+
 async function prepareWindowsSdk() {
   if (!isWindows) {
     return
@@ -411,22 +413,29 @@ async function prepareWindowsSdk() {
   mkdirSync(vendor, { recursive: true })
   const nupkg = join(vendor, 'webview2.nupkg')
   writeFileSync(nupkg, Buffer.from(await pkgRes.arrayBuffer()))
-  const unpacked = join(vendor, 'pkg')
-  rmSync(unpacked, { recursive: true, force: true })
-  run('powershell', [
-    '-NoProfile',
-    '-Command',
-    `Expand-Archive -LiteralPath '${nupkg}' -DestinationPath '${unpacked}' -Force`,
-  ])
-  const nativeDir = join(unpacked, 'build', 'native')
-  if (!existsSync(join(nativeDir, 'include', 'WebView2.h'))) {
-    fail('WebView2 SDK 包结构与预期不符（缺 build/native/include/WebView2.h）')
+  // 解包用 Node 自己读 zip，不依赖系统工具：
+  // Windows PowerShell 5.1 的 Expand-Archive 在长路径上有 ExtractToDirectory 重载 bug，
+  // 而 GitHub runner 的默认 shell 恰恰会调到它。只挑需要的条目解出来，省掉整包展开。
+  const wanted = {
+    'build/native/include/WebView2.h': join(vendor, 'include', 'WebView2.h'),
+    'build/native/include/WebView2EnvironmentOptions.h': join(
+      vendor,
+      'include',
+      'WebView2EnvironmentOptions.h',
+    ),
+    'build/native/x64/WebView2LoaderStatic.lib': loader,
   }
-  rmSync(join(vendor, 'include'), { recursive: true, force: true })
-  cpSync(join(nativeDir, 'include'), join(vendor, 'include'), { recursive: true })
-  mkdirSync(join(vendor, 'lib', 'x64'), { recursive: true })
-  copyFileSync(join(nativeDir, 'x64', 'WebView2LoaderStatic.lib'), loader)
-  rmSync(unpacked, { recursive: true, force: true })
+  let names
+  try {
+    names = extractZipEntries(nupkg, wanted)
+  } catch (error) {
+    fail(`解包 WebView2 SDK 失败：${error.message}`)
+  }
+  for (const [entry, dest] of Object.entries(wanted)) {
+    if (!existsSync(dest)) {
+      fail(`WebView2 SDK 包结构与预期不符（缺 ${entry}，包内条目：${names.slice(0, 8).join('、')}）`)
+    }
+  }
   rmSync(nupkg, { force: true })
   console.log('==> WebView2 SDK 就绪')
 }
