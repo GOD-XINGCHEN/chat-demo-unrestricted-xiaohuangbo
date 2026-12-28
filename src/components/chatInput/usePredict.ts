@@ -1,37 +1,52 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { useChatStore } from '../../services/chat/store.js'
 import { runPredict } from '../../services/chat/predict.js'
-import { PREDICT_LIMITS, shouldRequestPredict } from '../../services/chat/predictText.js'
+import { readPredictContext } from '../../services/chat/predictContext.js'
+import {
+  PREDICT_LIMITS,
+  buildPredictTranscript,
+  shouldRequestPredict,
+} from '../../services/chat/predictText.js'
 
 export type UsePredictOptions = {
-  /** 当前草稿原文 */
+  sessionId: string | null
+  /** 当前草稿原文；预填只在输入框为空时触发 */
   text: string
   /** 设置里的总开关 */
   enabled: boolean
   hasKey: boolean
   busy: boolean
   composing: boolean
-  caretAtEnd: boolean
   localModel: boolean
 }
 
-/** 同一段文本的补全结果缓存上限：删删改改回到同一句时直接命中，不再花钱 */
-const CACHE_LIMIT = 50
+/** 同一段上下文的预填结果缓存上限：反复清空输入框时直接命中，不再花钱 */
+const CACHE_LIMIT = 20
 
 /**
- * 输入框预输入（2.7.77）：停止输入一小会儿后请求一次补全，文本一变就中止在途请求。
+ * 输入框预填（2.7.77）：输入框为空时，按整段对话预填一整条用户可能要发的消息。
  *
- * 计费护栏：防抖 + 两次请求最小间隔 + 同一段文本只请求一次（缓存）+ 失败静默。
- * 返回的 suggestion 只对「生成时的那段文本」有效，文本变了立刻作废——
- * 所以采纳（Tab / 回车）之后不会出现「补全叠在旧文本上」的错位。
+ * 计费护栏：防抖 + 两次请求最小间隔 + 同一段上下文只请求一次（缓存）+ 失败静默；
+ * 文本一变、上下文一变就中止在途请求。
  */
 export const usePredict = (options: UsePredictOptions) => {
-  const { text, enabled, hasKey, busy, composing, caretAtEnd, localModel } = options
+  const { sessionId, text, enabled, hasKey, busy, composing, localModel } = options
   const [suggestion, setSuggestion] = useState('')
-  const [forText, setForText] = useState('')
   const controllerRef = useRef<AbortController | null>(null)
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lastAtRef = useRef(0)
   const cacheRef = useRef(new Map<string, string>())
+
+  // 上下文版本：会话 id + 消息条数 + 最后一条 id。流式期间这三者都不变，不会每帧重跑；
+  // 发完一条消息、切换会话时才会变，正好触发下一次预填。
+  const version = useChatStore((state) => {
+    const session = sessionId ? state.sessionCache[sessionId] : undefined
+    if (!session) {
+      return ''
+    }
+    const last = session.messages[session.messages.length - 1]
+    return `${sessionId}|${session.messages.length}|${last?.id ?? ''}`
+  })
 
   const stop = useCallback(() => {
     if (timerRef.current !== null) {
@@ -45,20 +60,35 @@ export const usePredict = (options: UsePredictOptions) => {
   const dismiss = useCallback(() => {
     stop()
     setSuggestion('')
-    setForText('')
   }, [stop])
 
   useEffect(() => {
     setSuggestion('')
-    setForText('')
     stop()
-    if (!shouldRequestPredict({ text, enabled, hasKey, busy, composing, caretAtEnd, localModel })) {
+    if (
+      !shouldRequestPredict({
+        text,
+        enabled,
+        hasKey,
+        busy,
+        composing,
+        localModel,
+        hasContext: version !== '',
+      })
+    ) {
       return
     }
-    const cached = cacheRef.current.get(text)
+    const entries = readPredictContext(sessionId)
+    if (entries.length === 0) {
+      return
+    }
+    const transcript = buildPredictTranscript(entries)
+    if (transcript === '') {
+      return
+    }
+    const cached = cacheRef.current.get(transcript)
     if (cached !== undefined) {
       setSuggestion(cached)
-      setForText(text)
       return
     }
     const elapsed = Date.now() - lastAtRef.current
@@ -68,13 +98,13 @@ export const usePredict = (options: UsePredictOptions) => {
       const controller = new AbortController()
       controllerRef.current = controller
       lastAtRef.current = Date.now()
-      runPredict(text, { signal: controller.signal })
+      runPredict(entries, { signal: controller.signal })
         .then((result) => {
           if (controller.signal.aborted || result.text === '') {
             return
           }
           const cache = cacheRef.current
-          cache.set(text, result.text)
+          cache.set(transcript, result.text)
           if (cache.size > CACHE_LIMIT) {
             const oldest = cache.keys().next().value
             if (oldest !== undefined) {
@@ -82,18 +112,13 @@ export const usePredict = (options: UsePredictOptions) => {
             }
           }
           setSuggestion(result.text)
-          setForText(text)
         })
         .catch(() => {
-          // 预输入失败一律静默：网络抖动 / 没 Key / 取消都不该弹 toast 打扰打字
+          // 预填失败一律静默：网络抖动 / 没 Key / 取消都不该弹 toast 打扰打字
         })
     }, wait)
     return stop
-  }, [text, enabled, hasKey, busy, composing, caretAtEnd, localModel, stop])
+  }, [sessionId, version, text, enabled, hasKey, busy, composing, localModel, stop])
 
-  return {
-    /** 当前可显示的补全文本；文本已变或已采纳时为空串 */
-    suggestion: suggestion !== '' && forText === text ? suggestion : '',
-    dismiss,
-  }
+  return { suggestion, dismiss }
 }

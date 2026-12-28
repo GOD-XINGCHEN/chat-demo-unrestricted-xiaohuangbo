@@ -241,15 +241,15 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
   const predictModel = useSettings((state) => state.predictModel)
   const hasApiKey = useSettings((state) => (state.apiKey ?? '').trim() !== '')
   const [composing, setComposing] = useState(false)
-  const [caretAtEnd, setCaretAtEnd] = useState(true)
   const ghostRef = useRef<HTMLDivElement>(null)
+  // 输入框为空时按整段对话预填一整条消息：电脑端 Tab 采纳、再按回车发送
   const predict = usePredict({
+    sessionId,
     text,
     enabled: predictEnabled,
     hasKey: hasApiKey,
     busy: streaming || importingHistory || beta || voice.status !== 'idle',
     composing,
-    caretAtEnd,
     localModel: isLocalModel(predictModel.trim() === '' ? model : predictModel),
   })
   const ghostText = predict.suggestion
@@ -259,10 +259,6 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
     }
     setText(text + ghostText)
     predict.dismiss()
-  }
-  const syncCaret = (event: { currentTarget: HTMLTextAreaElement }) => {
-    const el = event.currentTarget
-    setCaretAtEnd(el.selectionStart === el.value.length && el.selectionEnd === el.value.length)
   }
   // 语音通话入口（2.7.68 移植 DeepChat）：设置开启 + 空闲 + 输入框干净时替换发送键位置；
   // 有草稿/附件时不出现，避免误触把想打的字吞进通话
@@ -570,7 +566,7 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
       ) : null}
       <div className={styles.textareaWrapper}>
         {/* 预输入 ghost text：与 textarea 同盒子同排版，草稿部分透明占位，只露出补全文本 */}
-        {ghostText !== '' && caretAtEnd && !(recording && isMobile) ? (
+        {ghostText !== '' && !(recording && isMobile) ? (
           <div className={styles.ghost} aria-hidden ref={ghostRef}>
             {text}
             <span className={styles.ghostSuggest}>{ghostText}</span>
@@ -580,7 +576,11 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
           ref={textareaRef}
           className={clsx(styles.textarea, recording && isMobile && styles.textareaHidden)}
           placeholder={
-            betaMode === 'fim' ? t('betaFimPromptPlaceholder') : t('chatInputPlaceholderChat')
+            ghostText !== ''
+              ? ''
+              : betaMode === 'fim'
+                ? t('betaFimPromptPlaceholder')
+                : t('chatInputPlaceholderChat')
           }
           rows={2}
           // 移动端不自动聚焦，避免一打开就弹出键盘
@@ -589,7 +589,6 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
           value={text}
           onChange={(event) => {
             setText(event.target.value)
-            syncCaret(event)
             // 2.7.77 实测修复：部分输入法（安卓 WebView 尤其）只派发 compositionstart、
             // 不派发 compositionend，composing 会永久停在 true 把预输入闸门卡死。
             // change 事件里已经不带 isComposing，就说明组字结束了，这里兜底复位。
@@ -599,9 +598,6 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
           }}
           onCompositionStart={() => setComposing(true)}
           onCompositionEnd={() => setComposing(false)}
-          onSelect={syncCaret}
-          onKeyUp={syncCaret}
-          onClick={syncCaret}
           onScroll={(event) => {
             if (ghostRef.current) {
               ghostRef.current.scrollTop = event.currentTarget.scrollTop
@@ -652,7 +648,7 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
         />
         {recording && isMobile ? <Spectrum getAnalyser={voice.getAnalyser} /> : null}
         <div className={styles.mirror} aria-hidden>
-          {`${text}\n`}
+          {`${text}${ghostText}\n`}
         </div>
       </div>
       {betaMode === 'prefix' ? (

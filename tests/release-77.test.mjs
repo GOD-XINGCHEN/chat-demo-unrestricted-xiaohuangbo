@@ -1,4 +1,4 @@
-// 2.7.77 回归锁：输入框预输入（闸门 / 提示词 / 清洗）、账本 predict 类目、设置与统计接线
+// 2.7.77 回归锁：输入框预填（空输入框 + 整段对话上下文）、账本 predict 类目、设置与统计接线
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
@@ -91,74 +91,112 @@ const usage = (input, output) => ({
 })
 
 const gate = (patch = {}) => ({
-  text: '帮我写一段',
+  text: '',
   enabled: true,
   hasKey: true,
   busy: false,
   composing: false,
-  caretAtEnd: true,
   localModel: false,
+  hasContext: true,
   ...patch,
 })
+
+const context = [
+  { role: 'user', text: '帮我写一段周报' },
+  { role: 'assistant', text: '好的，请告诉我本周做了什么' },
+]
 
 beforeEach(() => {
   clearLedger()
 })
 
-test('闸门：开关 / Key / 忙碌 / 组字 / 光标 / 本地模型 / 长度', () => {
+test('闸门：只在输入框为空且有上下文时请求', () => {
   const { shouldRequestPredict, PREDICT_LIMITS } = predictText
   assert.equal(shouldRequestPredict(gate()), true)
+  assert.equal(shouldRequestPredict(gate({ text: '我已经打了字' })), false, '有草稿不预填')
+  assert.equal(shouldRequestPredict(gate({ text: '   ' })), true, '纯空白等同空输入框')
+  assert.equal(shouldRequestPredict(gate({ text: '\n' })), true)
+  assert.equal(shouldRequestPredict(gate({ hasContext: false })), false, '没有对话上下文不预填')
   assert.equal(shouldRequestPredict(gate({ enabled: false })), false, '总开关关着不请求')
   assert.equal(shouldRequestPredict(gate({ hasKey: false })), false, '没 Key 不请求')
   assert.equal(shouldRequestPredict(gate({ busy: true })), false, '生成回复中不请求')
   assert.equal(shouldRequestPredict(gate({ composing: true })), false, '输入法组字中不请求')
-  assert.equal(shouldRequestPredict(gate({ caretAtEnd: false })), false, '光标不在末尾不请求')
   assert.equal(shouldRequestPredict(gate({ localModel: true })), false, '本地模型不请求')
-  assert.equal(shouldRequestPredict(gate({ text: '好' })), false, '草稿太短不请求')
-  assert.equal(shouldRequestPredict(gate({ text: '   ' })), false, '全空白不请求')
-  assert.equal(shouldRequestPredict(gate({ text: 'a'.repeat(PREDICT_LIMITS.maxDraft + 1) })), false)
-  assert.equal(shouldRequestPredict(gate({ text: 'a'.repeat(PREDICT_LIMITS.maxDraft) })), true)
   assert.equal(PREDICT_LIMITS.minIntervalMs > PREDICT_LIMITS.debounceMs, true, '最小间隔不短于防抖')
-  assert.equal(PREDICT_LIMITS.maxTokens <= 128, true, '补全输出上限必须很小')
+  assert.equal(PREDICT_LIMITS.maxTokens <= 256, true, '预填输出上限必须很小')
+  assert.equal(PREDICT_LIMITS.maxContextMessages >= 4, true)
 })
 
-test('提示词：明确只要后续文本，且带上草稿', () => {
+test('上下文：只取最近几轮，单条与总量都截断', () => {
+  const { buildPredictTranscript, PREDICT_LIMITS } = predictText
+  const transcript = buildPredictTranscript(context)
+  assert.match(transcript, /用户：帮我写一段周报/)
+  assert.match(transcript, /助手：好的，请告诉我本周做了什么/)
+  const many = Array.from({ length: 40 }, (_, index) => ({
+    role: index % 2 === 0 ? 'user' : 'assistant',
+    text: `第${index}条`,
+  }))
+  const tail = buildPredictTranscript(many)
+  assert.equal(tail.includes('第0条'), false, '只保留最近几轮')
+  assert.equal(tail.includes(`第${40 - PREDICT_LIMITS.maxContextMessages}条`), true)
+  const long = buildPredictTranscript([
+    { role: 'user', text: 'x'.repeat(PREDICT_LIMITS.maxContextMessageChars + 50) },
+  ])
+  assert.equal(long.includes('…'), true, '单条超长要截断')
+  const huge = buildPredictTranscript(
+    Array.from({ length: 12 }, () => ({
+      role: 'user',
+      text: 'y'.repeat(PREDICT_LIMITS.maxContextMessageChars),
+    }))
+  )
+  assert.equal(huge.length <= PREDICT_LIMITS.maxContextChars, true, '总量超限要从最旧的开始丢')
+  assert.equal(buildPredictTranscript([{ role: 'user', text: '   ' }]), '')
+})
+
+test('提示词：要求写出用户下一条完整消息，并带上对话记录', () => {
   const { buildPredictPrompt } = predictText
-  const { system, user } = buildPredictPrompt('帮我写一段周报')
-  assert.match(system, /不要重复/)
-  assert.match(system, /只输出补全的后续文本/)
-  assert.ok(user.includes('帮我写一段周报'))
+  const { system, user } = buildPredictPrompt(context)
+  assert.match(system, /完整消息/)
+  assert.match(system, /不要替助手回答/)
+  assert.ok(user.includes('用户：帮我写一段周报'))
+  assert.ok(user.includes('助手：好的，请告诉我本周做了什么'))
 })
 
-test('清洗：复述原文 / 围栏 / 引号 / 多行 / 超长 / 空', () => {
+test('清洗：围栏 / 引号 / 「用户：」前缀 / 多行 / 超长 / 空', () => {
   const { sanitizeSuggestion, PREDICT_LIMITS } = predictText
-  const draft = '帮我写一段周报'
-  assert.equal(sanitizeSuggestion(draft, '帮我写一段周报，重点写本周交付'), '，重点写本周交付')
-  assert.equal(sanitizeSuggestion(draft, '```\n，聚焦三条\n```'), '，聚焦三条')
-  assert.equal(sanitizeSuggestion(draft, '“，聚焦三条”'), '，聚焦三条')
-  assert.equal(sanitizeSuggestion(draft, '\n\n，聚焦三条'), '，聚焦三条')
-  assert.equal(sanitizeSuggestion(draft, '第一行\n第二行\n第三行'), '第一行\n第二行')
-  assert.equal(sanitizeSuggestion(draft, ''), '')
-  assert.equal(sanitizeSuggestion(draft, '   \n  '), '')
-  const long = sanitizeSuggestion(draft, 'x'.repeat(PREDICT_LIMITS.maxSuggest + 50))
+  assert.equal(sanitizeSuggestion('```\n本周我完成了三件事\n```'), '本周我完成了三件事')
+  assert.equal(sanitizeSuggestion('“本周我完成了三件事”'), '本周我完成了三件事')
+  assert.equal(sanitizeSuggestion('用户：本周我完成了三件事'), '本周我完成了三件事')
+  assert.equal(sanitizeSuggestion('我：本周我完成了三件事'), '本周我完成了三件事')
+  assert.equal(sanitizeSuggestion('\n\n本周我完成了三件事'), '本周我完成了三件事')
+  assert.equal(sanitizeSuggestion(''), '')
+  assert.equal(sanitizeSuggestion('   \n  '), '')
+  const lines = Array.from({ length: PREDICT_LIMITS.maxSuggestLines + 3 }, (_, i) => `第${i}行`)
+  assert.equal(
+    sanitizeSuggestion(lines.join('\n')).split('\n').length,
+    PREDICT_LIMITS.maxSuggestLines
+  )
+  const long = sanitizeSuggestion('x'.repeat(PREDICT_LIMITS.maxSuggest + 50))
   assert.equal(long.length, PREDICT_LIMITS.maxSuggest)
-  assert.equal(sanitizeSuggestion(draft, '，第一行\r\n第二行'), '，第一行\n第二行')
+  assert.equal(sanitizeSuggestion('第一行\r\n第二行'), '第一行\n第二行')
 })
 
-test('runPredict：走 streamMessage、关思考、限 token、清洗后返回', async () => {
+test('runPredict：带上整段对话、关思考、限 token、清洗后返回', async () => {
   const calls = []
   globalThis.predictTestStream = (apiKey, request, signal) => {
     calls.push({ apiKey, request, signal })
     return (async function* () {
-      yield { type: 'message_start', message: { usage: usage(120, 0) } }
-      yield { type: 'content_block_delta', delta: { type: 'text_delta', text: '帮我写一段周报' } }
-      yield { type: 'content_block_delta', delta: { type: 'text_delta', text: '，重点写交付' } }
-      yield { type: 'message_delta', usage: usage(120, 12) }
+      yield { type: 'message_start', message: { usage: usage(220, 0) } }
+      yield {
+        type: 'content_block_delta',
+        delta: { type: 'text_delta', text: '用户：本周我完成了三件事' },
+      }
+      yield { type: 'message_delta', usage: usage(220, 14) }
     })()
   }
   useSettings.setState({ apiKey: 'sk-test', model: 'deepseek-flash', predictModel: '' })
-  const result = await runPredict('帮我写一段周报')
-  assert.equal(result.text, '，重点写交付')
+  const result = await runPredict(context)
+  assert.equal(result.text, '本周我完成了三件事')
   assert.equal(result.model, 'deepseek-flash')
   assert.equal(calls.length, 1)
   assert.equal(calls[0].apiKey, 'sk-test')
@@ -167,25 +205,28 @@ test('runPredict：走 streamMessage、关思考、限 token、清洗后返回',
   assert.equal(calls[0].request.temperature, 0)
   assert.equal(calls[0].request.max_tokens, predictText.PREDICT_LIMITS.maxTokens)
   assert.deepEqual(calls[0].request.tools, [])
+  assert.ok(calls[0].request.messages[0].content.includes('帮我写一段周报'))
   // 用量照常入账，且落在 predict 类目里
   const day = Object.values(useLedger.getState().days)[0]
   assert.equal(day.predict.requests, 1)
-  assert.equal(day.predict.input, 120)
-  assert.equal(day.predict.output, 12)
+  assert.equal(day.predict.input, 220)
+  assert.equal(day.predict.output, 14)
   assert.equal(day.requests, 1, '同时计入日总计')
   assert.deepEqual(day.sessions, {}, '不占会话维度')
 })
 
-test('runPredict：没 Key / 本地模型直接抛错，不发请求', async () => {
+test('runPredict：没 Key / 本地模型 / 没上下文直接抛错，不发请求', async () => {
   let called = 0
   globalThis.predictTestStream = () => {
     called += 1
     throw new Error('不该被调用')
   }
   useSettings.setState({ apiKey: '', model: 'deepseek-flash', predictModel: '' })
-  await assert.rejects(() => runPredict('帮我写一段周报'))
+  await assert.rejects(() => runPredict(context))
   useSettings.setState({ apiKey: 'sk-test', model: 'deepseek-flash', predictModel: 'webllm/foo' })
-  await assert.rejects(() => runPredict('帮我写一段周报'))
+  await assert.rejects(() => runPredict(context))
+  useSettings.setState({ apiKey: 'sk-test', model: 'deepseek-flash', predictModel: '' })
+  await assert.rejects(() => runPredict([]))
   assert.equal(called, 0, '闸门拦下时一次请求都不该发')
 })
 
@@ -195,10 +236,7 @@ test('账本：predict 类目独立累计，不进会话排行', () => {
   assert.equal(noteLedgerUsage('deepseek-flash', usage(100, 20), at, { kind: 'predict' }), true)
   assert.equal(noteLedgerUsage('deepseek-flash', usage(50, 10), at, { kind: 'predict' }), true)
   assert.equal(noteLedgerUsage('deepseek-flash', usage(30, 5), at, { kind: 'tavern' }), true)
-  assert.equal(
-    noteLedgerUsage('deepseek-flash', usage(30, 5), at, { sessionId: 's1' }),
-    true
-  )
+  assert.equal(noteLedgerUsage('deepseek-flash', usage(30, 5), at, { sessionId: 's1' }), true)
   const day = useLedger.getState().days['2026-03-02']
   assert.equal(day.predict.requests, 2)
   assert.equal(day.predict.input, 150)
@@ -215,7 +253,6 @@ test('账本：predict 类目独立累计，不进会话排行', () => {
 })
 
 test('账本：旧数据（无 predict 字段）读取补零', () => {
-  // 顶部种子是 v4 数据；clearLedger 之后这里直接验证读取端兼容逻辑的等价物
   const day = emptyDay('2026-01-01')
   assert.equal(day.predict.requests, 0)
   assert.equal(day.predict.cost, 0)
@@ -232,14 +269,18 @@ test('请求用量记录器：kind=predict 的流式调用入账', () => {
   assert.equal(day.predict.output, 16)
 })
 
-test('UI 接线：ghost text + Tab / 手机回车 / Esc + 组字与滚动同步', () => {
+test('UI 接线：空输入框 ghost text + Tab 采纳 + 手机回车 + Esc + 占位符让位', () => {
   const input = read('src/components/chatInput/ChatInput.tsx')
   assert.match(input, /usePredict/)
+  assert.match(input, /sessionId,\s+text,/)
   assert.match(input, /styles\.ghost\b/)
   assert.match(input, /styles\.ghostSuggest/)
   assert.match(input, /event\.key === 'Tab' && !isMobile/)
   assert.match(input, /ghostText !== '' && isMobile/)
   assert.match(input, /event\.key === 'Escape'/)
+  assert.match(input, /ghostText !== ''\s*\?\s*''/, '有预填时让位占位符')
+  assert.match(input, /\$\{text\}\$\{ghostText\}/, '镜像层要算上预填高度')
+  assert.equal(/caretAtEnd/.test(input), false, '空输入框方案不再需要光标位置闸门')
   assert.match(input, /onCompositionStart=\{\(\) => setComposing\(true\)\}/)
   assert.match(input, /onCompositionEnd=\{\(\) => setComposing\(false\)\}/)
   // 实测回归锁：输入法只派发 compositionstart 时，change 事件必须兜底复位 composing
@@ -253,14 +294,22 @@ test('UI 接线：ghost text + Tab / 手机回车 / Esc + 组字与滚动同步'
   assert.match(dts, /readonly ghostSuggest: string/)
 })
 
-test('UI 接线：防抖 / 最小间隔 / 中止在途 / 缓存 / 失败静默', () => {
+test('UI 接线：上下文读取 + 防抖 / 最小间隔 / 中止在途 / 缓存 / 失败静默', () => {
   const hook = read('src/components/chatInput/usePredict.ts')
+  assert.match(hook, /readPredictContext\(sessionId\)/)
+  assert.match(hook, /buildPredictTranscript\(entries\)/)
   assert.match(hook, /PREDICT_LIMITS\.debounceMs/)
   assert.match(hook, /PREDICT_LIMITS\.minIntervalMs/)
   assert.match(hook, /controllerRef\.current\?\.abort\(\)/)
-  assert.match(hook, /cacheRef\.current\.get\(text\)/)
-  assert.match(hook, /forText === text/)
+  assert.match(hook, /cacheRef\.current\.get\(transcript\)/)
   assert.match(hook, /catch\(\(\) => \{/)
+  const contextModule = read('src/services/chat/predictContext.ts')
+  assert.match(contextModule, /getVisibleMessages/)
+  assert.match(contextModule, /getRequestHistory/)
+  assert.match(contextModule, /getReplyAnswerText/)
+  // predict.ts 不能拖进 chat store，否则 Node 单测加载不了
+  const runner = read('src/services/chat/predict.ts')
+  assert.equal(/from '\.\/store\.js'/.test(runner), false)
 })
 
 test('设置与统计：开关、模型选择、账本类目展示', () => {
