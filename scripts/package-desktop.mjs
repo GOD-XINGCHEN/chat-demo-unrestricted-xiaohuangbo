@@ -37,6 +37,7 @@
  * 不做的事：不改版本号、不重新构建宿主、不碰 dist/；只读暂存目录并产出包。
  */
 import { spawnSync } from 'node:child_process'
+import { buildShellCommand } from './lib/quote.mjs'
 import {
   chmodSync,
   copyFileSync,
@@ -206,18 +207,13 @@ function normalizeFormat(name) {
   return fail(`未知格式：${name}（可选：${Object.keys(FORMAT_SPECS).join(' / ')}）`)
 }
 
-/** Windows 上 pnpm / blood 可能是 .cmd 包装：整条命令拼成字符串交给 cmd 解析，参数统一加引号。 */
-function quoteForShell(value) {
-  const text = String(value)
-  if (text !== '' && !/[\s"]/.test(text)) {
-    return text
-  }
-  return `"${text.replaceAll('"', '\\"')}"`
-}
 
 function spawn(command, commandArgs, options = {}) {
+  // Windows 走 cmd 时，**命令本身**也要加引号：makensis 装在 "C:\Program Files (x86)\NSIS"
+  // 这种带空格的路径下，不加引号会被 cmd 从空格处截断
+  // （'C:\Program' is not recognized as an internal or external command）。
   return isWindows
-    ? spawnSync([command, ...commandArgs.map(quoteForShell)].join(' '), {
+    ? spawnSync(buildShellCommand(command, commandArgs), {
         stdio: 'inherit',
         shell: true,
         ...options,

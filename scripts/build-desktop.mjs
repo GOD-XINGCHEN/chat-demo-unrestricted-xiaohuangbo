@@ -43,6 +43,7 @@ import {
 } from 'node:fs'
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { buildShellCommand } from './lib/quote.mjs'
 import { extractZipEntries } from './lib/unzip.mjs'
 import { writeZipDir } from './lib/zip.mjs'
 
@@ -201,15 +202,6 @@ function resolvePlatform() {
   )
 }
 
-/** Windows 上 pnpm / blood 可能是 .cmd 包装：整条命令拼成字符串交给 cmd 解析，参数统一加引号。 */
-function quoteForShell(value) {
-  const text = String(value)
-  // 简单参数（build / -o / -NoProfile）不加引号：powershell.exe 对被引号包住的参数名不友好。
-  if (text !== '' && !/[\s"]/.test(text)) {
-    return text
-  }
-  return `"${text.replaceAll('"', '\\"')}"`
-}
 
 /** PATH 里有没有 blood（不 spawn 进程，纯文件探测）。 */
 function hasBloodOnPath() {
@@ -248,7 +240,7 @@ function resolveBlood() {
 
 function run(command, commandArgs, options = {}) {
   const spawn = isWindows
-    ? spawnSync([command, ...commandArgs.map(quoteForShell)].join(' '), {
+    ? spawnSync(buildShellCommand(command, commandArgs), {
         stdio: 'inherit',
         shell: true,
         ...options,
