@@ -32,3 +32,9 @@ easyjailbreak-worker/node_modules/
 easyjailbreak-worker/.venv*/
 easyjailbreak-worker/python_modules/
 easyjailbreak-worker/.wrangler/
+
+# 签名密钥绝不入库（APK 签名走 GitHub Actions Secret：KEYSTORE_BASE64 + KS_PASS）
+*.jks
+*.keystore
+*.p12
+*.pfx

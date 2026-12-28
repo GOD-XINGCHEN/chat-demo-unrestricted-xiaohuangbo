@@ -1,0 +1,290 @@
+name: Build APK & Release
+
+# 手动触发：构建签名 APK，并创建 / 更新 GitHub Release。
+#
+# 必需的仓库 Secret（Settings → Secrets and variables → Actions → New repository secret）：
+#   KEYSTORE_BASE64  签名 keystore 的 base64（本地执行：base64 -w0 xiaohuangbo.jks）
+#   KS_PASS          keystore 口令
+# 可选 Secret（留空则用默认值）：
+#   KEY_ALIAS        密钥别名，默认 xiaohuangbo
+#   KEY_PASS         私钥口令，默认与 KS_PASS 相同
+#
+# 更新日志：.github/release-notes/<tag>.md（也接受去掉或加上 v 前缀的写法），
+# 例如 .github/release-notes/2.7.76.md。找不到文件会在构建之前直接失败，
+# 不会发出没有日志的 Release。
+#
+# Android SDK 直接用 ubuntu-latest 镜像自带的（ANDROID_HOME），只补装
+# platforms;android-34 与 build-tools;35.0.1；不依赖 android-actions/setup-android
+# （v3 在 2026-11 多个仓库因安装已下线的 tools 包而失败）。
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release 标签（留空 = package.json 的版本号，例如 2.7.76）"
+        required: false
+        default: ""
+        type: string
+      notes_path:
+        description: "更新日志文件（留空 = .github/release-notes/<tag>.md）"
+        required: false
+        default: ""
+        type: string
+      draft:
+        description: "创建为草稿 Release"
+        required: false
+        default: false
+        type: boolean
+      prerelease:
+        description: "标记为预发布"
+        required: false
+        default: false
+        type: boolean
+      skip_release:
+        description: "只构建 APK、不创建 Release（验证流水线用）"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-apk-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  apk:
+    name: Build signed APK & publish release
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write # 创建 Release 与上传资产
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # 先看密钥在不在：缺 Secret 时几秒内失败，不必先装依赖、跑门禁再报错。
+      - name: Check required secrets
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.KS_PASS }}
+        run: |
+          set -euo pipefail
+          missing=""
+          [ -n "${KEYSTORE_BASE64:-}" ] || missing="$missing KEYSTORE_BASE64"
+          [ -n "${KS_PASS:-}" ] || missing="$missing KS_PASS"
+          if [ -n "$missing" ]; then
+            echo "::error::缺少仓库 Secret：$missing（Settings → Secrets and variables → Actions）"
+            exit 1
+          fi
+
+      # 先校验输入再花时间构建：日志缺失时 1 秒内失败，而不是等 APK 打完才发现没日志。
+      - name: Resolve release notes
+        id: notes
+        if: ${{ !inputs.skip_release }}
+        env:
+          TAG_INPUT: ${{ inputs.tag }}
+          NOTES_INPUT: ${{ inputs.notes_path }}
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          TAG="${TAG_INPUT:-$VERSION}"
+          BASE="${TAG#v}"
+          if [ -n "$NOTES_INPUT" ]; then
+            CANDIDATES=("$NOTES_INPUT")
+          else
+            CANDIDATES=(
+              ".github/release-notes/$TAG.md"
+              ".github/release-notes/$BASE.md"
+              ".github/release-notes/v$BASE.md"
+            )
+          fi
+          NOTES=""
+          for candidate in "${CANDIDATES[@]}"; do
+            if [ -f "$candidate" ]; then
+              NOTES="$candidate"
+              break
+            fi
+          done
+          if [ -z "$NOTES" ]; then
+            echo "::error::找不到更新日志文件：${CANDIDATES[*]}"
+            exit 1
+          fi
+          echo "==> tag: $TAG"
+          echo "==> 更新日志: $NOTES"
+          {
+            echo "tag=$TAG"
+            echo "path=$NOTES"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 12.6.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Quality gates (type / lint / test)
+        run: |
+          pnpm type
+          pnpm lint
+          pnpm test
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Android SDK packages
+        run: |
+          set -euo pipefail
+          SDK="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK" ]; then
+            echo "::error::找不到 Android SDK：$SDK"
+            exit 1
+          fi
+          SDKMANAGER="$(command -v sdkmanager || true)"
+          if [ -z "$SDKMANAGER" ]; then
+            SDKMANAGER="$(ls -d "$SDK"/cmdline-tools/*/bin/sdkmanager 2>/dev/null | sort -V | tail -1 || true)"
+          fi
+          if [ -z "$SDKMANAGER" ]; then
+            echo "::error::找不到 sdkmanager（$SDK/cmdline-tools/*/bin/sdkmanager）"
+            exit 1
+          fi
+          echo "==> sdkmanager: $SDKMANAGER"
+          yes | "$SDKMANAGER" --sdk_root="$SDK" --licenses >/dev/null 2>&1 || true
+          "$SDKMANAGER" --sdk_root="$SDK" "platforms;android-34" "build-tools;35.0.1"
+          {
+            echo "ANDROID_HOME=$SDK"
+            echo "ANDROID_SDK_ROOT=$SDK"
+            echo "BUILD_TOOLS=$SDK/build-tools/35.0.1"
+          } >> "$GITHUB_ENV"
+
+      # 签名密钥不在仓库里：先校验 Secret 与 keystore，再让构建脚本跑起来。
+      - name: Restore signing keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.KS_PASS }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+        run: |
+          set -euo pipefail
+          ALIAS="${KEY_ALIAS:-xiaohuangbo}"
+          KS="$RUNNER_TEMP/release-keystore.jks"
+          # Secret 里常带换行 / 回车（终端复制粘贴），先剥空白再解码；
+          # keystore 只落在 runner 临时目录：不进仓库、不进 artifact、runner 用完即毁。
+          printf '%s\n' "$KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KS"
+          chmod 600 "$KS"
+          if [ ! -s "$KS" ]; then
+            echo "::error::KEYSTORE_BASE64 解码后为空（Secret 填错了？）"
+            exit 1
+          fi
+          if ! keytool -list -keystore "$KS" -storepass "$KS_PASS" -alias "$ALIAS" >/dev/null; then
+            echo "::error::keystore / 口令 / 别名（$ALIAS）校验失败"
+            exit 1
+          fi
+          {
+            echo "KEYSTORE=$KS"
+            echo "KEY_ALIAS=$ALIAS"
+          } >> "$GITHUB_ENV"
+
+      - name: Build signed APK
+        env:
+          KS_PASS: ${{ secrets.KS_PASS }}
+          KEY_PASS: ${{ secrets.KEY_PASS }}
+        run: |
+          set -euo pipefail
+          chmod +x 构建APK.sh android/build-apk.sh
+          ./构建APK.sh
+
+      - name: Verify APK
+        id: apk
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          APK="deepseek-unrestricted-$VERSION.apk"
+          if [ ! -f "$APK" ]; then
+            echo "::error::没有生成 $APK"
+            exit 1
+          fi
+          IFS=. read -r MAJOR MINOR PATCH <<< "$VERSION"
+          CODE=$((10#$MAJOR * 100 + 10#$MINOR * 10 + 10#$PATCH))
+          # 用 sed 而不是 head：head 读完首行就退出，aapt2 会吃到 SIGPIPE，
+          # 在 set -o pipefail 下整步会被判成失败。
+          BADGING="$("$BUILD_TOOLS/aapt2" dump badging "$APK" | sed -n '1p')"
+          echo "$BADGING"
+          if ! printf '%s' "$BADGING" | grep -q "versionName='$VERSION'"; then
+            echo "::error::APK versionName 与 package.json（$VERSION）不一致"
+            exit 1
+          fi
+          if ! printf '%s' "$BADGING" | grep -q "versionCode='$CODE'"; then
+            echo "::error::APK versionCode 与预期（$CODE）不一致"
+            exit 1
+          fi
+          SHA="$(sha256sum "$APK" | cut -d' ' -f1)"
+          SIZE="$(stat -c%s "$APK")"
+          {
+            echo "### APK 构建完成"
+            echo
+            echo "| 项 | 值 |"
+            echo "| --- | --- |"
+            echo "| 文件 | \`$APK\` |"
+            echo "| 版本 | $VERSION（versionCode $CODE） |"
+            echo "| 大小 | $SIZE 字节 |"
+            echo "| SHA-256 | \`$SHA\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "apk=$APK"
+            echo "version=$VERSION"
+            echo "sha=$SHA"
+            echo "size=$SIZE"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Upload APK artifact
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: deepseek-unrestricted-${{ steps.apk.outputs.version }}
+          path: ${{ steps.apk.outputs.apk }}
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Create or update GitHub Release
+        if: ${{ !inputs.skip_release }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.notes.outputs.tag }}
+          NOTES: ${{ steps.notes.outputs.path }}
+          APK: ${{ steps.apk.outputs.apk }}
+          DRAFT: ${{ inputs.draft }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          flags=(--draft="$DRAFT" --prerelease="$PRERELEASE")
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "==> Release $TAG 已存在：更新日志并覆盖资产"
+            gh release edit "$TAG" --title "$TAG" --notes-file "$NOTES" "${flags[@]}"
+            gh release upload "$TAG" "$APK" --clobber
+          else
+            echo "==> 创建 Release $TAG"
+            gh release create "$TAG" "$APK" \
+              --target "$GITHUB_SHA" \
+              --title "$TAG" \
+              --notes-file "$NOTES" \
+              "${flags[@]}"
+          fi
+          # 同样避开 grep -q 提前退出造成的 SIGPIPE 误判。
+          ASSETS="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+          if ! grep -Fxq "$APK" <<< "$ASSETS"; then
+            echo "::error::Release $TAG 上没有找到资产 $APK"
+            exit 1
+          fi
+          URL="$(gh release view "$TAG" --json url --jq .url)"
+          echo "### Release: $URL" >> "$GITHUB_STEP_SUMMARY"
