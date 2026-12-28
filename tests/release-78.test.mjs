@@ -382,3 +382,19 @@ test('CI：用 bash 语法的步骤必须显式声明 shell: bash（2026-12-28 �
     }
   }
 })
+
+test('CI：Windows 必须用 clang >= 22（2026-12-28 第四次事故回归锁）', () => {
+  const workflow = read('.github/workflows/release-desktop.yml')
+  // VS 18 的 MSVC STL 要求 clang >= 22：yvals_core.h 里
+  // `static_assert(false, "error STL1000: Unexpected compiler version, expected Clang 22 or newer.")`
+  // windows-latest 镜像预装 clang 20，不升级就连 <string> 都编不过。
+  assert.match(workflow, /LLVM_VERSION = '(\d+)\.(\d+)\.(\d+)'/, '要显式钉住 LLVM 版本')
+
+  const [, major] = /LLVM_VERSION = '(\d+)/.exec(workflow)
+  assert.ok(Number(major) >= 22, `钉住的 LLVM 主版本 ${major} 低于 22，MSVC STL 会拒绝编译`)
+
+  // 必须有「装完仍然 < 22 就抛错」的兜底，否则版本解析失败时会静默用旧编译器
+  assert.match(workflow, /if \(\$major -lt 22\)[\s\S]{0,200}?throw/, 'clang 版本不足时要显式失败')
+  // Windows 链接需要 lld-link
+  assert.match(workflow, /lld-link/)
+})
