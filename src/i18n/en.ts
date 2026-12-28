@@ -1203,6 +1203,13 @@ export const en = {
   settingsModelDescription:
     'Switch from the leftmost control in the input toolbar; DeepSeek Flash / V4 Pro are built in, and the list can be fetched from the cloud. V4 Pro does not support server-side web search, link reading, cloud titles or image input — use Flash for those.',
   settingsStreamOutput: 'Stream output',
+  settingsPredict: 'Input pre-fill',
+  settingsPredictDescription:
+    'When on, the input box pre-fills what you are likely to type: press Tab on desktop or Enter on mobile to accept (Esc dismisses). Completion is a real model call — tokens and cost go to the “pre-fill” category of the usage ledger and to today’s quota; no request is made while the draft is shorter than 2 characters, a reply is streaming, the IME is composing, or a local model is selected.',
+  settingsPredictModel: 'Pre-fill model',
+  settingsPredictModelDescription:
+    'Model used for completions; defaults to the current chat model. Output is capped at 64 tokens, requests are at least 1.5 s apart, and the same text is only requested once.',
+  settingsPredictModelFollow: 'Follow current model',
   settingsStreamOutputDescription:
     'Streams the reply as it arrives; turn off to render it after completion. Anti-retraction still preserves the final content.',
   settingsTemperature: 'Temperature',
@@ -3528,6 +3535,9 @@ export const en = {
   changelogV2761Title: 'v2.7.61 · 2026-12',
   changelogV2761Import:
     'The confirm dialog for importing chat history (both replace and merge import, under Settings → Data management) gains an "Import options" section. 1) For chats with edited questions or regenerated answers, choose whether to import all branches (the default; switch between versions after importing) or only the branch currently shown. 2) Import only the most recently updated chats; leave empty for all, and the result states how many were left out. 3) Cap the messages kept per chat; leave empty for no limit. When the cap is exceeded the most recent messages are kept and the chat starts from a complete question. The branch switch is on by default (import all branches) and the other two are empty by default, so an unchanged import behaves as before.',
+  changelogV2777Title: 'v2.7.77 · 2026-12',
+  changelogV2777Predict:
+    'Input pre-fill (Codex-style ghost text): Settings → Models gains a toggle and a “pre-fill model” picker; once on, the input box asks the chosen model to pre-fill the rest 0.7 s after you stop typing — press Tab on desktop or Enter on mobile to accept (Enter then sends), Esc dismisses; the suggestion renders as grey ghost text after the draft, and no request is made while the caret is not at the end, the IME is composing, a reply is streaming, the draft is shorter than 2 characters, or a local model is selected. Billing and stats are coupled: pre-fill is a real model call, so tokens and cost go to the daily / per-model totals and today’s quota alerts, and get their own “pre-fill” category in the usage ledger (schema v5) without touching the session dimension or the session ranking; guards: 0.7 s debounce, 1.5 s minimum interval, in-flight requests aborted on every keystroke, per-text cache reuse, 64-token output cap, and silent failures.',
   changelogV2776Title: 'v2.7.76 · 2026-12',
   changelogV2776SearchApi:
     'DeepSeek Search API image-search support (text-to-image / image-to-image): new searchApi client wrapper for POST /v1/tools/search — three types (text / text_to_image / image_to_image), query operators passed through verbatim, count clamped 1–50, ori_question / localization / need_content sent as given, image accepts url or pure base64 (data: prefix stripped automatically) with a relative-coordinate region crop; documented hard limits are validated locally and Content Exists Risk / 402 / 429 map to tagged errors. Server-side smart-search results of kind image_search / deep_image_search now carry the source image (image_url) into the source list: the AI can show the images it finds — image-search steps show up to three thumbnails and result cards carry a square thumbnail with a three-state fallback. Search poisoning covers image search: a new image field scope lets replacement rules rewrite image_url, blocklist rules remove whole results by image URL, whitelist and the all scope both match the image URL, and forced custom results may inject an image_url into the search block. New MCP tool chatdemo_image_search calls the Search API directly and returns image+text markdown (temporary direct links valid ~7 days, no key needed, no model tokens consumed).',
@@ -4180,6 +4190,10 @@ export const en = {
   settingsLocaleEnUS: 'English',
   statsWeekTavern: 'Tavern AI: {tokens} tokens · {cost}',
   statsExtrasTavern: 'Tavern AI',
+  statsExtrasPredict: 'Pre-fill',
+  statsWeekPredict: 'Pre-fill: {tokens} tokens · {cost}',
+  statsPredictNote:
+    'Input pre-fill calls are included in the totals; they are not attached to a session and stay out of the session ranking.',
   statsTavernNote:
     'One-shot tavern calls (novel-to-card, card polish, etc.) are included in the totals; local model usage is estimated by characters.',
   // __KEYS_BILLING__（2.7.47 tavern AI billing keys above this line）

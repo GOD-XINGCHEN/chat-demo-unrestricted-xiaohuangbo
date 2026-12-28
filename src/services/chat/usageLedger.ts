@@ -15,12 +15,14 @@ import { usageCost } from './sessionStats.js'
  * v3 增加风控审核 Token（safety，output 的子集，费用本就含在 cost 里）；
  * v4 增加酒馆一次性 AI 调用类目（tavern，总量里的子集：小说转卡、卡片润色等
  * 非会话请求的 token 与费用本就计入日 / 模型总计，子结构只用于分类展示）。
+ * v5 增加输入框预输入类目（predict，2.7.77）：补全调用同样是总量子集，
+ * 单独成类目便于看清「帮你打字」花了多少，且不占会话维度、不进会话排行。
  * 读取时对缺字段一律补默认值，所以旧数据可以直接升级，不需要迁移脚本。
  */
 
 const STORAGE_KEY = 'chat-demo:usage-ledger'
 /** 账本结构版本；以后加字段时继续往上加，读取端按缺省值兼容旧数据 */
-export const LEDGER_VERSION = 4
+export const LEDGER_VERSION = 5
 /** 保留天数：一年多的趋势足够看，又不至于让 localStorage 膨胀 */
 export const LEDGER_KEEP_DAYS = 400
 /** 会话维度只保留最近 300 个，避免账本无限增长 */
@@ -71,6 +73,8 @@ export type DayUsage = ModelUsage & {
   pages: number
   /** 酒馆一次性 AI 调用（小说转卡、卡片润色等）的用量，总量中的子集，仅作分类展示 */
   tavern: ModelUsage
+  /** 输入框预输入（2.7.77 补全调用）的用量，总量中的子集，仅作分类展示 */
+  predict: ModelUsage
   /** 按模型拆分 */
   models: Record<string, ModelUsage>
   /** 按会话拆分 */
@@ -155,6 +159,8 @@ const readDay = (value: unknown): DayUsage | null => {
     pages: count(item.pages),
     // v3 及更早的数据没有 tavern 字段，readModel 补全 0 即可兼容
     tavern: readModel(item.tavern),
+    // v4 及更早的数据没有 predict 字段，同样补 0 即可
+    predict: readModel(item.predict),
     models,
     sessions,
     hourly: readHours(item.hourly),
@@ -244,8 +250,11 @@ const recordedRequests = new WeakSet<object>()
 type UsageDetails = {
   sessionId?: string
   pages?: number
-  /** 请求类目：缺省按会话计费；'tavern' 时同步累计进当日 tavern 子结构 */
-  kind?: 'session' | 'tavern'
+  /**
+   * 请求类目：缺省按会话计费；'tavern' / 'predict' 时同步累计进当日对应子结构
+   * （两者都是日 / 模型总计的子集，只作分类展示；预输入不占会话维度）
+   */
+  kind?: 'session' | 'tavern' | 'predict'
 }
 
 /** 记录一次请求；提供同一个请求标识时只入账一次。 */
@@ -336,6 +345,21 @@ export const noteLedgerUsage = (
         }
       : tavernPrevious
 
+  // 预输入类目（2.7.77）：kind 为 'predict' 时同样累加子结构
+  const predictPrevious = previous?.predict ?? zeroUsage()
+  const predict =
+    extra.kind === 'predict'
+      ? {
+          input: predictPrevious.input + input,
+          cacheRead: predictPrevious.cacheRead + cacheRead,
+          cacheWrite: predictPrevious.cacheWrite + cacheWrite,
+          output: predictPrevious.output + output,
+          safety: predictPrevious.safety + safety,
+          cost: predictPrevious.cost + cost,
+          requests: predictPrevious.requests + 1,
+        }
+      : predictPrevious
+
   const next: DayUsage = {
     date,
     input: (previous?.input ?? 0) + input,
@@ -348,6 +372,7 @@ export const noteLedgerUsage = (
     searches: (previous?.searches ?? 0) + searches,
     pages: (previous?.pages ?? 0) + Math.max(0, extra.pages ?? 0),
     tavern,
+    predict,
     models,
     sessions,
     hourly,
@@ -404,6 +429,7 @@ export const emptyDay = (date: string): DayUsage => ({
   searches: 0,
   pages: 0,
   tavern: zeroUsage(),
+  predict: zeroUsage(),
   models: {},
   sessions: {},
   hourly: emptyHours(),
@@ -429,6 +455,8 @@ export type LedgerTotals = ModelUsage & {
   pages: number
   /** 酒馆一次性 AI 调用小计（input / output / cost 等的子集，用于分类行展示） */
   tavern: ModelUsage
+  /** 输入框预输入小计（同为总量子集，用于分类行展示） */
+  predict: ModelUsage
   /** 命中缓存的输入占比，没有输入时为 null */
   cacheRate: number | null
   /** 有请求的天数 */
@@ -447,6 +475,7 @@ export const ledgerTotals = (series: DayUsage[]): LedgerTotals => {
     searches: 0,
     pages: 0,
     tavern: zeroUsage(),
+    predict: zeroUsage(),
     cacheRate: null,
     activeDays: 0,
   }
@@ -467,6 +496,13 @@ export const ledgerTotals = (series: DayUsage[]): LedgerTotals => {
     totals.tavern.safety += day.tavern.safety
     totals.tavern.cost += day.tavern.cost
     totals.tavern.requests += day.tavern.requests
+    totals.predict.input += day.predict.input
+    totals.predict.cacheRead += day.predict.cacheRead
+    totals.predict.cacheWrite += day.predict.cacheWrite
+    totals.predict.output += day.predict.output
+    totals.predict.safety += day.predict.safety
+    totals.predict.cost += day.predict.cost
+    totals.predict.requests += day.predict.requests
     if (day.requests > 0) {
       totals.activeDays += 1
     }

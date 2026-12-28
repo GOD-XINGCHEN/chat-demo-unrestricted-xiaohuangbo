@@ -607,10 +607,26 @@ export const StatsSettings = () => {
               · {formatMoney(totals.tavern.cost)}
             </span>
           </div>
+          {/* 预输入类目（2.7.77）：输入框补全调用的 token 与费用，已计入上方总计 */}
+          <div className={styles.kpi}>
+            <span className={styles.kpiLabel}>{t('statsExtrasPredict')}</span>
+            <span className={styles.kpiValue}>
+              {formatTokens(
+                totals.predict.input +
+                  totals.predict.cacheRead +
+                  totals.predict.cacheWrite +
+                  totals.predict.output
+              )}{' '}
+              · {formatMoney(totals.predict.cost)}
+            </span>
+          </div>
         </div>
         <div className={styles.note}>{t('statsExtrasHint')}</div>
         {totals.tavern.requests > 0 ? (
           <div className={styles.note}>{t('statsTavernNote')}</div>
+        ) : null}
+        {totals.predict.requests > 0 ? (
+          <div className={styles.note}>{t('statsPredictNote')}</div>
         ) : null}
       </section>
 

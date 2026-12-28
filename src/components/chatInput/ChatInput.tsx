@@ -59,6 +59,7 @@ import { showToast } from '../base/toastState.js'
 import { acceptFilesAttr, useUploads, waitForUploads } from '../../services/attachments.js'
 import { DraftAttachments } from './DraftAttachments.js'
 import { useVoiceInput } from './useVoiceInput.js'
+import { usePredict } from './usePredict.js'
 import { VoiceButton } from './VoiceButton.js'
 import { isTelegramApp } from '../../services/telegram/sdk.js'
 import { hapticImpact } from '../../services/telegram/actions.js'
@@ -234,6 +235,35 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
 
   // 排队、上传中或上传失败的附件都留在输入框，全部上传成功后才能发送
   const canSend = !importingHistory && !streaming && voice.status === 'idle' && draftReady
+  // 输入框预输入（2.7.77）：AI 预填要输入的内容，电脑端 Tab / 手机端回车采纳。
+  // 补全是真实模型调用（计费），所以只在开关打开、有 Key、非忙碌、光标在末尾时才请求。
+  const predictEnabled = useSettings((state) => state.predictEnabled)
+  const predictModel = useSettings((state) => state.predictModel)
+  const hasApiKey = useSettings((state) => (state.apiKey ?? '').trim() !== '')
+  const [composing, setComposing] = useState(false)
+  const [caretAtEnd, setCaretAtEnd] = useState(true)
+  const ghostRef = useRef<HTMLDivElement>(null)
+  const predict = usePredict({
+    text,
+    enabled: predictEnabled,
+    hasKey: hasApiKey,
+    busy: streaming || importingHistory || beta || voice.status !== 'idle',
+    composing,
+    caretAtEnd,
+    localModel: isLocalModel(predictModel.trim() === '' ? model : predictModel),
+  })
+  const ghostText = predict.suggestion
+  const acceptPredict = () => {
+    if (ghostText === '') {
+      return
+    }
+    setText(text + ghostText)
+    predict.dismiss()
+  }
+  const syncCaret = (event: { currentTarget: HTMLTextAreaElement }) => {
+    const el = event.currentTarget
+    setCaretAtEnd(el.selectionStart === el.value.length && el.selectionEnd === el.value.length)
+  }
   // 语音通话入口（2.7.68 移植 DeepChat）：设置开启 + 空闲 + 输入框干净时替换发送键位置；
   // 有草稿/附件时不出现，避免误触把想打的字吞进通话
   const voiceCallEnabled = useSettings((state) => state.voiceCallEnabled)
@@ -539,6 +569,13 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
         </div>
       ) : null}
       <div className={styles.textareaWrapper}>
+        {/* 预输入 ghost text：与 textarea 同盒子同排版，草稿部分透明占位，只露出补全文本 */}
+        {ghostText !== '' && caretAtEnd && !(recording && isMobile) ? (
+          <div className={styles.ghost} aria-hidden ref={ghostRef}>
+            {text}
+            <span className={styles.ghostSuggest}>{ghostText}</span>
+          </div>
+        ) : null}
         <textarea
           ref={textareaRef}
           className={clsx(styles.textarea, recording && isMobile && styles.textareaHidden)}
@@ -550,7 +587,20 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
           autoFocus={!isMobile}
           disabled={importingHistory}
           value={text}
-          onChange={(event) => setText(event.target.value)}
+          onChange={(event) => {
+            setText(event.target.value)
+            syncCaret(event)
+          }}
+          onCompositionStart={() => setComposing(true)}
+          onCompositionEnd={() => setComposing(false)}
+          onSelect={syncCaret}
+          onKeyUp={syncCaret}
+          onClick={syncCaret}
+          onScroll={(event) => {
+            if (ghostRef.current) {
+              ghostRef.current.scrollTop = event.currentTarget.scrollTop
+            }
+          }}
           onMouseDown={(event) => {
             // 首次点击时手动聚焦，避免 Safari 把整个页面滚到输入框位置。
             if (isMobile && event.button === 0 && document.activeElement !== event.currentTarget) {
@@ -559,8 +609,26 @@ const Input = ({ sessionId }: { sessionId: string | null }) => {
             }
           }}
           onKeyDown={(event) => {
+            if (ghostText !== '' && !event.nativeEvent.isComposing) {
+              // 电脑端 Tab 采纳补全；Esc 放弃这一次补全
+              if (event.key === 'Tab' && !isMobile) {
+                event.preventDefault()
+                acceptPredict()
+                return
+              }
+              if (event.key === 'Escape') {
+                event.preventDefault()
+                predict.dismiss()
+                return
+              }
+            }
             if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
               event.preventDefault()
+              // 手机端回车先补全，再按一次才发送
+              if (ghostText !== '' && isMobile) {
+                acceptPredict()
+                return
+              }
               send()
             }
           }}

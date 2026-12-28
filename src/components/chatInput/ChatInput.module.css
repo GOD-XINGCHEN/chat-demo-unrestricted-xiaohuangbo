@@ -220,6 +220,29 @@
   max-height: 336px;
 }
 
+/* 预输入 ghost text（2.7.77）：与 textarea 同盒子同排版，草稿部分透明占位，只露出补全文本 */
+.ghost {
+  position: absolute;
+  inset: 0;
+  box-sizing: border-box;
+  margin: 0;
+  padding: var(--input-padding-top) 12px 0 16px;
+  border: none;
+  font: inherit;
+  line-height: inherit;
+  font-variant-ligatures: no-contextual;
+  word-break: break-word;
+  white-space: pre-wrap;
+  overflow: hidden;
+  pointer-events: none;
+  color: transparent;
+}
+
+.ghostSuggest {
+  color: var(--dsw-alias-label-caption);
+  user-select: none;
+}
+
 @media not all and (min-width: 768px) {
   .wrapper {
     flex-shrink: 0;

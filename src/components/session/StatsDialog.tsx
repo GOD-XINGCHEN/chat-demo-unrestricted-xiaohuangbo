@@ -386,6 +386,20 @@ const StatsContent = () => {
                     })}
                   </span>
                 ) : null}
+                {/* 预输入同为周总计的子集类目（输入框补全调用），仅在非零时列出 */}
+                {weekTotals.predict.requests > 0 ? (
+                  <span>
+                    {t('statsWeekPredict', {
+                      tokens: formatTokens(
+                        weekTotals.predict.input +
+                          weekTotals.predict.cacheRead +
+                          weekTotals.predict.cacheWrite +
+                          weekTotals.predict.output
+                      ),
+                      cost: formatMoney(weekTotals.predict.cost),
+                    })}
+                  </span>
+                ) : null}
               </div>
             </div>
             <div className={styles.note}>{t('statsWeekHint')}</div>

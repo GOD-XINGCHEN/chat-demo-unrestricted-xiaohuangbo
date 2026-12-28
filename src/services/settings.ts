@@ -202,6 +202,10 @@ type Settings = {
   serverSearchFree: boolean
   dailyTokenLimit: number
   dailyCostLimit: number
+  /** 输入框预输入（2.7.77）：AI 预填要输入的内容，电脑端 Tab / 手机端回车采纳 */
+  predictEnabled: boolean
+  /** 预输入使用的模型；空串 = 跟随当前聊天模型 */
+  predictModel: string
   /** 变体赛跑的预算上限（元） */
   variantRaceBudget: number
   /** 变体赛跑的开跑确认已永久关闭 */
@@ -470,6 +474,8 @@ const KEYS = {
   serverSearchFree: 'chat-demo:server-search-free',
   dailyTokenLimit: 'chat-demo:daily-token-limit',
   dailyCostLimit: 'chat-demo:daily-cost-limit',
+  predictEnabled: 'chat-demo:predict-enabled',
+  predictModel: 'chat-demo:predict-model',
   variantRaceBudget: 'chat-demo:variant-race-budget',
   variantRaceConfirmDismissed: 'chat-demo:variant-race-confirm-dismissed',
   search: 'chat-demo:search',
@@ -1186,6 +1192,8 @@ export const useSettings = create<Settings>(() => ({
   serverSearchFree: read(KEYS.serverSearchFree) !== 'false',
   dailyTokenLimit: initialNumber(KEYS.dailyTokenLimit, 1_000_000, 1000, 100_000_000),
   dailyCostLimit: initialNumber(KEYS.dailyCostLimit, 10, 0.01, 100_000),
+  predictEnabled: read(KEYS.predictEnabled) === 'true',
+  predictModel: read(KEYS.predictModel) ?? '',
   variantRaceBudget: initialNumber(KEYS.variantRaceBudget, 1, 0.01, 1000),
   variantRaceConfirmDismissed: read(KEYS.variantRaceConfirmDismissed) === 'true',
   search: read(KEYS.search) === 'true',
@@ -2332,6 +2340,19 @@ export const setServerSearchFree = (serverSearchFree: boolean) => {
   useSettings.setState({ serverSearchFree })
 }
 
+/** 输入框预输入总开关（2.7.77）；关闭时输入框不发任何补全请求 */
+export const setPredictEnabled = (predictEnabled: boolean) => {
+  write(KEYS.predictEnabled, String(predictEnabled))
+  useSettings.setState({ predictEnabled })
+}
+
+/** 预输入模型；传空串表示跟随当前聊天模型 */
+export const setPredictModel = (predictModel: string) => {
+  const next = predictModel.trim()
+  write(KEYS.predictModel, next)
+  useSettings.setState({ predictModel: next })
+}
+
 export const setDailyLimitEnabled = (dailyLimitEnabled: boolean) => {
   write(KEYS.dailyLimitEnabled, String(dailyLimitEnabled))
   useSettings.setState({ dailyLimitEnabled })
@@ -2439,6 +2460,8 @@ export const resetSettings = () => {
     serverSearchFree: true,
     dailyTokenLimit: 1_000_000,
     dailyCostLimit: 10,
+    predictEnabled: false,
+    predictModel: '',
     variantRaceBudget: 1,
     variantRaceConfirmDismissed: false,
     search: false,

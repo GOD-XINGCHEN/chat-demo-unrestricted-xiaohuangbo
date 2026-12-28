@@ -11,6 +11,8 @@ declare const styles: {
   readonly textareaWrapper: string
   readonly textarea: string
   readonly mirror: string
+  readonly ghost: string
+  readonly ghostSuggest: string
   readonly functionRow: string
   readonly toggles: string
   readonly toggleLabel: string

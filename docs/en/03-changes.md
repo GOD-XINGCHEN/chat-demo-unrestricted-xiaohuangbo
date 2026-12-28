@@ -2351,6 +2351,17 @@ Android: `deepseek-unrestricted-2.7.62.apk` · versionCode 332 · 115.6 MiB · S
 - **Result layout**: web results styled like a search engine (site icon / name / date / “Strong” badge at `rerank_score ≥ 1.5` / “Authority” badge at `authority ≥ 3` / blue title / green URL / snippet, long summary and `content` collapsible); image results as grid cards (three-state thumbnail fallback, title, source page, snippet, click opens the direct image). A missing key shows the settings hint; errors surface verbatim (retryable ones tagged); 12 recent searches persist in localStorage with one-click re-run and clear.
 - **Verification**: release-76 tests cover UI wiring and three-language keys; manual smoke test after build.
 
+## 3.138 Input pre-fill with coupled billing and stats (2.7.77)
+
+- **Entry and interaction**: Settings → Models gains an “Input pre-fill” switch and a “Pre-fill model” dropdown (defaults to “Follow current model”; candidates are the builtin plus fetched remote cloud models, local models are excluded). Once on, the input box overlays the AI-suggested continuation as grey ghost text after the draft: press Tab on desktop or Enter on mobile to accept (Enter then sends), Esc dismisses. The ghost layer mirrors the textarea box and typography (draft rendered transparent for alignment, scroll position synced) and disappears entirely when the caret is not at the end or a selection exists.
+- **When no request is made** (gate, deliberately strict): switch off, no API key, a reply streaming / history importing / voice not idle, Beta mode, IME composing, caret not at the end, a local model selected, draft shorter than 2 characters or longer than 400.
+- **Request shape**: `streamMessage` with `thinking: disabled`, `temperature: 0`, `max_tokens: 64` and `tools: []`; the system prompt only asks for the continuation, and the reply is sanitized (strip code fences and wrapping quotes, drop an echoed draft, drop leading whitespace, keep the first two lines, cut to 240 characters) — an empty result shows nothing. Failures are silent, no toast.
+- **Billing and stats**: pre-fill is a real model call, so tokens and cost go to the daily / per-model totals, the hourly distribution and today's quota alerts (`noteDailyUsage`), and get their own `predict` sub-category in the usage ledger (schema bumped to v5; the reader back-fills zeros for old data, no migration). No `sessionId` is passed, so it never touches the session dimension or the session ranking — it helps you type, it is not a conversation turn. The stats dialog and the settings stats section each gain a “Pre-fill” row.
+- **Cost guards**: 0.7 s debounce after the last keystroke, at least 1.5 s between requests, in-flight requests aborted on every text change, per-text result cache (50 entries), 64-token output cap and an 8 s timeout.
+- **Verification**: release-77 tests cover the gate, prompt, sanitizer, `runPredict` request shape and ledger entries, the predict category plus legacy compatibility, UI wiring and three-language keys; all gates green before the build.
+
+Android: `deepseek-unrestricted-2.7.77.apk` · versionCode 347 · 123.1 MiB · SHA-256 `687aedfc2557fcfc2bcf12ac367e13f378a63b5fcf246c89d6528806de46f9d7`
+
 Android: `deepseek-unrestricted-2.7.76.apk` · versionCode 346 · 123.1 MiB · SHA-256 `e781ec9122108dd47cfccf1700fc71bfbaf3c0a50a7cc5d0c8ca49b18f043a4d`
 
 Android: `deepseek-unrestricted-2.7.75.apk` · versionCode 345 · 123.1 MiB · SHA-256 `7c5c02541a97c5cd1cc98130628ff10121c2f40a64c7cccb55ebf85769f61565`

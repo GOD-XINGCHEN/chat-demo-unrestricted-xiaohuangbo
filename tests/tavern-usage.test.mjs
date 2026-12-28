@@ -119,7 +119,7 @@ test('云端酒馆调用：usage 计入 tavern 类目，同时并入日总计与
   const output = await runTavernAiJson({ system: '抽取角色卡', user: '小说正文' })
   assert.equal(output, '{"ok":1}')
 
-  assert.equal(LEDGER_VERSION, 4, '账本已升级 v4')
+  assert.equal(LEDGER_VERSION, 5, '账本已升级 v5')
   const day = today()
   // tavern 子类目：一次请求、累计用量以最后一份快照为准
   assert.equal(day.tavern.requests, 1)
@@ -135,9 +135,9 @@ test('云端酒馆调用：usage 计入 tavern 类目，同时并入日总计与
   assert.equal(Object.keys(day.sessions).length, 0)
   // 当日额度统计同步累计（input+cacheRead+cacheWrite+output）
   assert.equal(useDailyUsage.getState().totalTokens, 140)
-  // 落盘数据带 version 4 与 tavern 字段
+  // 落盘数据带 version 5 与 tavern / predict 字段
   const raw = JSON.parse(storage.get(LEDGER_KEY))
-  assert.equal(raw.version, 4)
+  assert.equal(raw.version, 5)
   assert.equal(raw.days[day.date].tavern.requests, 1)
 })
 
@@ -278,8 +278,8 @@ test('读取兼容：旧 v3 账本缺 tavern 字段自动补默认，可继续�
   assert.equal(updated.tavern.input, 8)
   assert.equal(updated.requests, 3, '酒馆请求并入当日总计')
   assert.equal(updated.cost >= 0.5, true, '原有费用保留')
-  // 重新落盘后升级成 v4 结构
+  // 重新落盘后升级成 v5 结构
   const rewritten = JSON.parse(storage.get(LEDGER_KEY))
-  assert.equal(rewritten.version, 4)
+  assert.equal(rewritten.version, 5)
   assert.equal(rewritten.days[legacyDate].tavern.requests, 1)
 })

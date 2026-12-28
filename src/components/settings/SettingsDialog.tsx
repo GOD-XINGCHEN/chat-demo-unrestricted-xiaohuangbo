@@ -53,7 +53,9 @@ import {
 } from '../../services/storageAudit.js'
 import { formatBytes } from '../../services/unkernel/files.js'
 import { useIsMobile } from '../../app/viewport.js'
-import { modelLabel } from '../../services/api/models.js'
+import { BUILTIN_MODELS, modelLabel, readCachedModels } from '../../services/api/models.js'
+import { providerIdentity } from '../../services/api/provider.js'
+import { isLocalModel } from '../../services/local/catalog.js'
 import { MemorySettings } from './MemorySettings.js'
 import { ServiceChannelsSetting, VoiceCallSetting } from './ChannelSettings.js'
 import { SearchPoisonSettings } from './SearchPoisonSettings.js'
@@ -119,6 +121,8 @@ import {
   setLocale,
   setLocation,
   setMaxTokens,
+  setPredictEnabled,
+  setPredictModel,
   setSkipSafetyCheck,
   setReminderForgeryEnabled,
   setReminderForgeryDate,
@@ -1823,6 +1827,10 @@ const ChangelogSetting = () => {
   const t = useTranslate()
   const groups: { title: TranslationKey; items: TranslationKey[] }[] = [
     {
+      title: 'changelogV2777Title',
+      items: ['changelogV2777Predict'],
+    },
+    {
       title: 'changelogV2776Title',
       items: ['changelogV2776SearchApi', 'changelogV2776EnginePanel'],
     },
@@ -2721,6 +2729,76 @@ const OutputRegexRules = () => {
   )
 }
 
+/**
+ * 输入框预输入（2.7.77）：总开关 + 补全模型。
+ * 补全是真实模型调用：token 与费用进账本 predict 子结构与今日额度，不占会话维度。
+ */
+const PredictSettings = () => {
+  const t = useTranslate()
+  const enabled = useSettings((state) => state.predictEnabled)
+  const picked = useSettings((state) => state.predictModel)
+  const model = useSettings((state) => state.model)
+  const identity = useSettings(
+    (state) => state.apiProvider + providerIdentity(state.providerConfig) + state.credentialRevision
+  )
+  const options = useMemo(() => {
+    // readCachedModels 的缓存键就是「提供商 + 凭据」（identity）：凭据换了必须重读可用模型，
+    // 所以 identity 要留在依赖里；回调内不消费它的值，这里显式声明它只作为重算触发器。
+    void identity
+    const seen = new Set<string>()
+    const list: { id: string; label: string }[] = []
+    for (const item of [...(readCachedModels() ?? []), ...BUILTIN_MODELS]) {
+      if (seen.has(item.id)) {
+        continue
+      }
+      seen.add(item.id)
+      list.push({ id: item.id, label: item.label })
+    }
+    if (model !== '' && !seen.has(model) && !isLocalModel(model)) {
+      list.unshift({ id: model, label: modelLabel(model) })
+    }
+    return list
+  }, [model, identity])
+  return (
+    <>
+      <SettingCell
+        label={t('settingsPredict')}
+        description={t('settingsPredictDescription')}
+        status={null}
+        action={
+          <Switch
+            checked={enabled}
+            onChange={setPredictEnabled}
+            label={t('settingsPredict')}
+          />
+        }
+      />
+      {enabled ? (
+        <SettingCell
+          label={t('settingsPredictModel')}
+          description={t('settingsPredictModelDescription')}
+          status={null}
+          action={
+            <select
+              className={styles.telemetryInput}
+              aria-label={t('settingsPredictModel')}
+              value={picked}
+              onChange={(event) => setPredictModel(event.target.value)}
+            >
+              <option value="">{t('settingsPredictModelFollow')}</option>
+              {options.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.label}
+                </option>
+              ))}
+            </select>
+          }
+        />
+      ) : null}
+    </>
+  )
+}
+
 const ModelSettings = () => {
   const t = useTranslate()
   const temperature = useSettings((state) => state.temperature)
@@ -2746,6 +2824,7 @@ const ModelSettings = () => {
         status={null}
         action={<span className={styles.modelBadge}>{modelLabel(model)}</span>}
       />
+      <PredictSettings />
       <SettingCell
         label={t('settingsStreamOutput')}
         description={t('settingsStreamOutputDescription')}
