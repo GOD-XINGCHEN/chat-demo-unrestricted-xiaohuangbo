@@ -71,6 +71,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Resolve release notes
+        shell: bash
         id: notes
         env:
           TAG_INPUT: ${{ inputs.tag }}
@@ -171,6 +172,7 @@ jobs:
           echo "==> 钉死的 Blood 版本：$version"
 
       - name: Install Blood (Linux / macOS)
+        shell: bash
         if: runner.os != 'Windows'
         run: |
           set -euo pipefail
@@ -181,6 +183,7 @@ jobs:
           blood --version
 
       - name: Ensure Clang 16+ (Linux / macOS)
+        shell: bash
         if: runner.os != 'Windows'
         run: |
           set -euo pipefail
@@ -253,6 +256,7 @@ jobs:
       # 额外装打包工具：rpm 提供 rpmbuild（.deb 用的 dpkg-deb 随 dpkg 自带），
       # zstd 是 .pkg.tar.zst 的压缩器。
       - name: 安装系统 WebView 开发包（Linux）
+        shell: bash
         if: runner.os == 'Linux'
         run: |
           set -euo pipefail
@@ -282,6 +286,7 @@ jobs:
       # 宿主自己的单元测试（闸门 / 路径解析 / 开窗参数 / 系统包），与 Web 端测试互不干扰。
       # 先 pkg fetch：CI 的包缓存是冷的，没有 provenance receipt 时 blood test 会直接拒绝。
       - name: Blood 单元测试
+        shell: bash
         run: |
           set -euo pipefail
           cd desktop
@@ -328,6 +333,7 @@ jobs:
           path: release-assets
 
       - name: Create or update GitHub Release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.prepare.outputs.tag }}

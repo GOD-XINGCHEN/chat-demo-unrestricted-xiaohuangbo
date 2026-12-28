@@ -44,6 +44,7 @@ import {
 import { delimiter, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { extractZipEntries } from './lib/unzip.mjs'
+import { writeZipDir } from './lib/zip.mjs'
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..')
 const desktopDir = join(root, 'desktop')
@@ -535,12 +536,11 @@ if (options.archive) {
   archivePath = join(options.out, `${stageName}.${isZip ? 'zip' : 'tar.gz'}`)
   rmSync(archivePath, { force: true })
   if (isZip) {
-    console.log(`==> Compress-Archive → ${archivePath}`)
-    run('powershell', [
-      '-NoProfile',
-      '-Command',
-      `Compress-Archive -Path '${stageDir}' -DestinationPath '${archivePath}' -Force`,
-    ])
+    // 自己写 zip：Windows PowerShell 5.1 的 Compress-Archive 有长路径问题，
+    // 而且它压目录时不含顶层文件夹，与 tar.gz 的层级还不一致。
+    console.log(`==> 写 zip → ${archivePath}`)
+    const count = writeZipDir(archivePath, stageDir, stageName)
+    console.log(`   已打入 ${count} 个文件`)
   } else {
     console.log(`==> tar -czf → ${archivePath}`)
     run('tar', ['-czf', archivePath, '-C', options.out, stageName])

@@ -311,3 +311,53 @@ test('CI：blood test 之前必须有依赖与前置（2026-12-28 真事故回�
   assert.match(script, /--prepare-only/)
   assert.match(script, /if \(options\.prepareOnly\)/)
 })
+
+test('CI：用 bash 语法的步骤必须显式声明 shell: bash（2026-12-28 第三次事故回归锁）', () => {
+  const workflow = read('.github/workflows/release-desktop.yml')
+  const lines = workflow.split('\n')
+
+  // 极简步骤解析：步骤是 「- name: X」 起、到下一个同级 「- 」或更外层为止
+  const steps = []
+  for (let i = 0; i < lines.length; i += 1) {
+    const m = /^(\s*)- name: (.+)$/.exec(lines[i])
+    if (m === null) {
+      continue
+    }
+    const indent = m[1]
+    const block = []
+    for (let j = i + 1; j < lines.length; j += 1) {
+      const line = lines[j]
+      if (line.trim() === '') {
+        block.push(line)
+        continue
+      }
+      const lineIndent = line.length - line.trimStart().length
+      if (lineIndent <= indent.length) {
+        break
+      }
+      block.push(line)
+    }
+    steps.push({ name: m[2], body: block.join('\n') })
+  }
+  assert.ok(steps.length > 10, '没解析到足够的步骤，解析器要跟着 YAML 结构调整')
+
+  // 复盘：Windows runner 默认 shell 是 pwsh，`set -euo pipefail` 会被当成 Set-Variable 直接报错。
+  // 只要步骤里出现 bash 专有语法，就必须显式 shell: bash。
+  const offenders = steps.filter((step) => {
+    const hasBashism = /set -eu|#!/m.test(step.body)
+    const declared = /^\s+shell: bash\s*$/m.test(step.body)
+    return hasBashism && !declared
+  })
+  assert.deepEqual(
+    offenders.map((step) => step.name),
+    [],
+    `这些步骤用了 bash 语法却没写 shell: bash：${offenders.map((s) => s.name).join('、')}`,
+  )
+
+  // 反向确认：Windows 专属步骤必须是 pwsh（PowerShell 语法在 bash 下会炸）
+  for (const step of steps) {
+    if (step.name.includes('Windows') && /^\s+if: .*Windows/m.test(step.body)) {
+      assert.match(step.body, /shell: pwsh/, `${step.name} 是 Windows 专属，应声明 shell: pwsh`)
+    }
+  }
+})
