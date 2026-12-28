@@ -4,6 +4,18 @@
 //   include/WebView2.h 等头文件，lib/x64/WebView2LoaderStatic.lib。
 // 运行时需要机器上装有 Edge WebView2 Runtime（Windows 11 / 新版 Edge 自带）。
 #include <windows.h>
+
+// WebView2.h 是 MIDL 生成的代码，用 `interface` 作为 `struct` 的别名
+// （`typedef interface ICoreWebView2X ICoreWebView2X;`）。
+// 这个宏由 SDK 头提供，但**在哪个头里随 SDK 版本而异**（老版本在 rpcndr.h，
+// 新版本挪到了 objbase.h），而 WebView2.h 只 include rpc.h / rpcndr.h。
+// 用 clang 编 MSVC 目标时宏常常没被引入，表现为整片头文件解析失败：
+//   error: unknown type name 'interface'
+// 这里按 SDK 的同一含义兜底；已经定义过就保持不变（MSVC 下不会走到这里）。
+#ifndef interface
+#define interface struct
+#endif
+
 #include <WebView2.h>
 #include <wrl.h>
 

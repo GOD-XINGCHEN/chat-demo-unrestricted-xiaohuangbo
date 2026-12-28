@@ -121,6 +121,26 @@ test('C / ObjC / C++ 垫片各自用系统原生窗口与系统 WebView', () => 
   assert.match(win, /CreateWindowExW/, 'Windows：原生 Win32 窗口')
   assert.match(win, /CreateCoreWebView2EnvironmentWithOptions/, 'Windows：WebView2')
   assert.match(win, /PostMessageW\(g_hwnd, WM_CLOSE/, 'Windows：线程安全关窗')
+
+  // 2026-12-28 CI 真实事故：WebView2.h 用 MIDL 的 `interface` 宏，而新版 Windows SDK
+  // 不再在 rpcndr.h 里定义它（挪到了 objbase.h），clang 编 MSVC 目标时直接
+  // `error: unknown type name 'interface'`。必须在 include 之前兜底定义。
+  const interfaceAt = win.search(/#ifndef interface/)
+  const includeAt = win.indexOf('#include <WebView2.h>')
+  assert.ok(interfaceAt >= 0 && includeAt > interfaceAt, '必须在 include WebView2.h 之前兜底定义 interface')
+  assert.match(win.slice(interfaceAt, includeAt), /#define interface struct/)
+})
+test('清单：c_flags 只用 Blood 白名单里的参数', () => {
+  const manifest = read('desktop/package.blood')
+  // 只看 c_flags 数组内容（注释里提到某个参数是允许的，那是在解释为什么不用它）
+  const arrays = [...manifest.matchAll(/c_flags:\s*\[([^\]]*)\]/g)].map((m) => m[1])
+  assert.ok(arrays.length >= 3, `应当有 linux / macos / windows 三组 c_flags，实际 ${arrays.length} 组`)
+  for (const banned of ['-fms-extensions', '-fms-compatibility', '-fno-exceptions']) {
+    for (const array of arrays) {
+      assert.equal(array.includes(banned), false, `${banned} 不在 Blood 的 c_flags 白名单里，用它会导致 blood check 失败`)
+    }
+  }
+  assert.ok(arrays.some((array) => array.includes('-std=c++20')), 'Windows 侧要用 C++20')
 })
 
 test('静态服务：serve_file + SPA 回退 + 自检端点 + 256 MiB 上限 + 只读方法', () => {

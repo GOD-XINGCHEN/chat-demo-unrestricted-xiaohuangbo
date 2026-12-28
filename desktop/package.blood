@@ -47,6 +47,9 @@ Package {
         windows: Link {
             // WebView2 SDK 由 scripts/build-desktop.mjs 下载到 vendor/webview2（不入库）
             c_sources: ["native/webview_win.cpp"]
+            // 注意：Blood 的 c_flags 是白名单（语言 / 宏 / 警告 / 优化 / 系统目录），
+            // 像 -fms-extensions 这类 clang 专有参数不放行。
+            // Windows SDK 头需要的 MSVC 兼容写法由 webview_win.cpp 里的宏兜底解决。
             c_flags: ["-std=c++20", "-DWIN32_LEAN_AND_MEAN", "-DNOMINMAX", "-DUNICODE", "-D_UNICODE", "-Wall", "-Wextra"]
             include_dirs: ["native", "vendor/webview2/include"]
             lib_dirs: ["vendor/webview2/lib/x64"]
