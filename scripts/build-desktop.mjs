@@ -11,6 +11,7 @@
  *   --formats    额外交给 scripts/package-desktop.mjs 产出系统包，逗号分隔：
  *                Linux deb,rpm,pkg.tar.zst；Windows exe；macOS pkg（默认不产出）
  *   --tools-dir  传给 package-desktop.mjs 的额外工具目录（非标准安装的工具链用）
+ *   --prepare-only  只做版本校验与 Windows WebView2 SDK 准备，不构建
  *   --rpm-rcfile / --rpm-macros / --rpm-config-dir
  *                同样透传给 package-desktop.mjs（非标准安装的 rpm 工具链用，
  *                例如把 rpm 解压到临时目录时；CI 用发行版包则不需要）
@@ -67,6 +68,7 @@ function printHelp() {
   console.log('  --archive    额外产出压缩包（POSIX: .tar.gz，Windows: .zip）')
   console.log('  --formats    额外出系统包（Linux: deb,rpm,pkg.tar.zst；Windows: exe；macOS: pkg）')
   console.log('  --tools-dir  传给 package-desktop.mjs 的额外工具目录')
+  console.log('  --prepare-only  只做版本校验与 Windows WebView2 SDK 准备，不构建（CI 里给 blood test 铺路）')
   console.log('  --rpm-rcfile / --rpm-macros / --rpm-config-dir  透传给 package-desktop.mjs')
   console.log('  -h, --help   显示本用法')
 }
@@ -76,6 +78,7 @@ function parseArgs(argv) {
     out: join(root, 'desktop-dist'),
     skipWeb: false,
     archive: false,
+    prepareOnly: false,
     formats: [],
     toolsDir: '',
     rpmRcfile: '',
@@ -88,6 +91,8 @@ function parseArgs(argv) {
       options.skipWeb = true
     } else if (arg === '--archive') {
       options.archive = true
+    } else if (arg === '--prepare-only' || arg === '--prepare') {
+      options.prepareOnly = true
     } else if (arg === '--formats' || arg.startsWith('--formats=')) {
       const value = arg === '--formats' ? argv[i + 1] : arg.slice('--formats='.length)
       if (arg === '--formats') {
@@ -435,6 +440,16 @@ const appName = readBloodConst(
 const version = assertVersionsMatch()
 const platform = resolvePlatform()
 const exeName = platform === 'windows-x64' ? `${appName}.exe` : appName
+
+// --prepare-only：只把「构建前必须具备的东西」备好（版本一致性 + Windows 的 WebView2 SDK）。
+// CI 里先跑这一步，再跑 blood test——测试二进制会链接 native/ 下的垫片，
+// Windows 上缺 SDK 头文件会直接编不过；本地跑 blood test 之前也能用它铺路。
+if (options.prepareOnly) {
+  console.log('==> --prepare-only：只准备，不构建')
+  await prepareWindowsSdk()
+  console.log('==> 准备完成')
+  process.exit(0)
+}
 
 console.log(`==> 打包 ${appName} ${version}（${platform}）`)
 

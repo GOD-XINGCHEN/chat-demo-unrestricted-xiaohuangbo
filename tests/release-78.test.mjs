@@ -275,3 +275,39 @@ test('图标：Windows ICO 用 BMP/DIB 条目、macOS ICNS、Linux hicolor 七�
   assert.equal(icns.subarray(0, 4).toString('ascii'), 'icns')
   assert.equal(icns.readUInt32BE(4), icns.length, 'ICNS 声明长度要等于文件长度')
 })
+
+test('CI：blood test 之前必须有依赖与前置（2026-12-28 真事故回归锁）', () => {
+  const workflow = read('.github/workflows/release-desktop.yml')
+  const build = /build:([\s\S]*?)(?=\n {2}[a-z-]+:\n)/.exec(workflow)?.[1]
+  assert.ok(build !== undefined, '找不到 build 作业')
+
+  const names = [...build.matchAll(/^ {6}- name: (.+)$/gm)].map((m) => m[1])
+  const at = (needle) => names.findIndex((name) => name.includes(needle))
+  const idxTest = at('Blood 单元测试')
+  const idxDev = at('安装系统 WebView 开发包')
+  const idxPrepare = at('准备宿主构建前置')
+  const idxBuild = at('Build desktop package')
+  assert.ok(idxTest > 0 && idxDev > 0 && idxPrepare > 0 && idxBuild > 0, '关键步骤缺失')
+
+  // 测试二进制会链接 native/ 下的垫片：Linux 需要 libwebkit2gtk-4.1-dev，
+  // Windows 需要 WebView2 SDK；排在它们后面才会编得过。
+  assert.ok(idxTest > idxDev, 'Blood 单元测试必须排在系统 WebView 开发包之后')
+  assert.ok(idxTest > idxPrepare, 'Blood 单元测试必须排在 WebView2 SDK 准备之后')
+  assert.ok(idxBuild > idxTest, '构建要排在测试之后')
+
+  // 冷包缓存：CI 上没有 provenance receipt，必须先 pkg fetch
+  assert.match(workflow, /blood pkg fetch[\s\S]{0,200}?blood test/, 'blood test 之前要 blood pkg fetch')
+
+  // Windows 安装脚本装到 %LOCALAPPDATA%\Programs\Blood，不是 ~/.blood
+  assert.match(workflow, /LOCALAPPDATA[^\n]*Programs\\Blood\\bin/, 'Windows 要按真实安装位置找 blood')
+  assert.doesNotMatch(
+    workflow,
+    /\$bin = Join-Path \$HOME '\.blood\\bin'\n\s*if \(-not \(Test-Path \$bin\)\)/,
+    '不得只认 ~/.blood/bin 就抛错（Windows 上不存在）',
+  )
+
+  // --prepare-only 必须真的存在且只做前置
+  const script = read('scripts/build-desktop.mjs')
+  assert.match(script, /--prepare-only/)
+  assert.match(script, /if \(options\.prepareOnly\)/)
+})

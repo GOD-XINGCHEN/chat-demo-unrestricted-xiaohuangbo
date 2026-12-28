@@ -203,8 +203,14 @@ jobs:
           $ErrorActionPreference = 'Stop'
           Invoke-WebRequest -Uri 'https://raw.githubusercontent.com/anomalyco/blood/HEAD/tools/install/install.ps1' -OutFile install.ps1
           powershell -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -Version $env:BLOOD_VERSION
-          $bin = Join-Path $HOME '.blood\bin'
-          if (-not (Test-Path $bin)) { throw "Blood 安装后找不到 $bin" }
+          # Windows 安装脚本装到 %LOCALAPPDATA%\Programs\Blood（不是 POSIX 的 ~/.blood）：
+          # 两个候选都试，避免安装器换了布局就红。
+          $candidates = @(
+            (Join-Path $env:LOCALAPPDATA 'Programs\Blood\bin'),
+            (Join-Path $HOME '.blood\bin')
+          )
+          $bin = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $bin) { throw "Blood 安装后找不到可执行目录，试过：$($candidates -join ', ')" }
           $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
           $env:PATH = "$bin;$env:PATH"
           blood --version
@@ -240,13 +246,6 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      # 宿主自己的单元测试（闸门 / 路径解析 / 开窗参数 / SPA 回退），与 Web 端测试互不干扰。
-      - name: Blood 单元测试
-        run: |
-          set -euo pipefail
-          cd desktop
-          blood test
-
       # 宿主链接系统 WebView：Linux 需要 WebKitGTK 4.1 的开发包（.so 符号链接 + 头文件不需要，
       # 垫片自带最小原型，但链接要 .so）；macOS 的 WebKit 框架与 Windows 的 WebView2 SDK
       # 由系统 / 构建脚本（scripts/build-desktop.mjs）提供。
@@ -274,6 +273,20 @@ jobs:
           if (-not (Test-Path $nsis)) { throw "装完 NSIS 仍然找不到 $nsis" }
           $nsis | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
           Write-Host "==> makensis: $nsis"
+
+      # 版本一致性校验 + Windows 的 WebView2 SDK。必须排在 blood test 之前：
+      # 测试二进制会链接 native/ 下的垫片，Windows 上缺 SDK 头文件直接编不过。
+      - name: 准备宿主构建前置（版本校验 / WebView2 SDK）
+        run: node scripts/build-desktop.mjs --prepare-only
+
+      # 宿主自己的单元测试（闸门 / 路径解析 / 开窗参数 / 系统包），与 Web 端测试互不干扰。
+      # 先 pkg fetch：CI 的包缓存是冷的，没有 provenance receipt 时 blood test 会直接拒绝。
+      - name: Blood 单元测试
+        run: |
+          set -euo pipefail
+          cd desktop
+          blood pkg fetch
+          blood test
 
       # 脚本内部会跑 pnpm build（Web 端）→ blood build（宿主）→ 组装目录 → tar.gz / zip
       # → 系统包（Linux: deb/rpm/pkg.tar.zst；Windows: NSIS 安装包；macOS: pkg）。
