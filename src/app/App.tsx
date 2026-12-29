@@ -49,6 +49,7 @@ import { ErrorBoundary } from '../components/base/ErrorBoundary.js'
 import { closeLab, useLab } from '../services/lab/labStore.js'
 import { syncBridge } from '../services/mcpBridge/executor.js'
 import { Toast } from '../components/base/Toast.js'
+import { DocumentLimitDialog } from '../components/chatInput/DocumentLimitDialog.js'
 import { showToast } from '../components/base/toastState.js'
 import { onUploadNotice } from '../services/attachments.js'
 import { Button } from '../components/base/Button.js'
@@ -483,6 +484,7 @@ export const App = () => {
       <SearchEnginePanel />
       <VoiceCallOverlay />
       <ToolApprovalDialog />
+      <DocumentLimitDialog />
       <Toast />
     </>
   )

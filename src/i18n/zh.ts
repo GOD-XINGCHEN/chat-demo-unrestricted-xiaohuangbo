@@ -2185,6 +2185,15 @@ export const zh = {
   attachmentsLargeTextInlineHint:
     '当前：实验性 1M 上下文模式 · 文本不经过文档解析，直接进入 prompt；超过 1M token 会拒绝添加。',
   requestDocumentsLimit: '请求里的附件超过服务端上限（最多 20 个文档块），已自动省略较旧的 {omitted} 个附件；本轮仍会照常发送。',
+  documentLimitDialogTitle: '附件会超过文档上限',
+  documentLimitDialogBody:
+    '加入后本轮请求会携带 {projected} 个文档块，超过服务端上限（{limit} 个）。其中 {count} 个纯文本文件可以并入提问正文——并入后不产生文档块，也不上传。',
+  documentLimitDialogFiles: '涉及的文件：',
+  documentLimitDialogNotInlineable:
+    '另有 {count} 个文件不是纯文本或体积过大，无法并入正文，仍会占用文档块。',
+  documentLimitDialogCombine: '并入提问正文',
+  documentLimitDialogKeep: '仍作为文档附件',
+  documentLimitDialogCancel: '取消',
   attachmentsLargeTextPartsLimited: '附件分片超过单会话上限，只添加了前 {count} 个分片。',
   attachmentsLargeTextTooLarge:
     '该文件约 {tokens} token，超过 1M 上下文上限，请改用拆分模式或缩小文件。',
@@ -3337,6 +3346,9 @@ export const zh = {
   changelogV2761Title: 'v2.7.61 · 2026-12',
   changelogV2761Import:
     '设置 → 数据管理 → 导入历史对话（覆盖导入与追加合并）的确认框新增「导入选项」：① 编辑过提问或重新生成过回答的对话，可选择导入全部分支（默认，导入后可切换查看各版本）或只导入当前显示的分支；② 可只导入最近更新的若干个对话，留空表示全部，未导入的对话数会在结果中注明；③ 可限制单个对话最多保留的消息数，留空表示不限制，超出时保留最近的消息并从一条完整的提问开始。分支开关默认开启（导入全部分支），另外两项默认留空；不改动时导入结果与之前一致。',
+  changelogV2780Title: 'v2.7.80 · 2026-12',
+  changelogV2780Documents:
+    '接收附件时的文档上限选择窗（issue #28）：加文件会把请求推过服务端 20 个 document 块、且文件是纯文本时，弹窗让你选「并入提问正文 / 仍作为文档附件 / 取消」。并入正文走既有内联通道——不产生 document 块、不上传，上限不会被突破；仍作文档则行为不变（若仍超限由保新弃旧预算摘旧附件并提示）；取消则这个文件不进草稿。预检口径与请求组装完全一致（当前分支、裁剪、轮次、压缩截止、投毒伴随附件都算），图片与已内联附件占 0 块永不触发；只有越线的文件才读正文判定可否并入；.svg 按 MIME 归为图片不占预算；本地模型没有 document 块因此不弹。',
   changelogV2779Title: 'v2.7.79 · 2026-12',
   changelogV2779Documents:
     '请求级文档块上限：服务端每个请求最多 20 个 document 块，而且同一 file_id 重复引用也单独计数。历史轮次里的附件每一轮都会重新下发，所以攒到 21 个就会整轮被拒（Too many documents: max 20 document blocks per request, got 21）。现在组装 block 之前先按「保新弃旧」算预算：超出的旧附件不再生成 document 块，提问文字、图片块与直接放入上下文的正文一律不动，因此不会破坏 tool_use / tool_result 配对，也不违反 latest_reminder 的相邻约束；一条提问若只有附件、附件又全被摘掉，会连同回答一起省略，不会发出空 content 的消息。超限时弹一次轻提示说明省略了几个较旧的附件、本轮仍照常发送，没超限不打扰。图片块与内联附件不占这份预算。',

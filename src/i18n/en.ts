@@ -2324,6 +2324,15 @@ export const en = {
     'Current: experimental 1M context mode · the text skips document parsing and goes straight into the prompt; files above 1M tokens are refused.',
   requestDocumentsLimit:
     'The request exceeds the server limit of 20 document blocks, so the {omitted} oldest attachments were dropped; the request was still sent.',
+  documentLimitDialogTitle: 'Attachments would exceed the document cap',
+  documentLimitDialogBody:
+    'This request would then carry {projected} document blocks, past the server limit of {limit}. {count} of these files are text-only and can be combined into the user message instead — no document block, no upload.',
+  documentLimitDialogFiles: 'Files involved:',
+  documentLimitDialogNotInlineable:
+    '{count} more file(s) are not text-only or are too large to combine, so they still take a document block.',
+  documentLimitDialogCombine: 'Combine into the message',
+  documentLimitDialogKeep: 'Keep as documents',
+  documentLimitDialogCancel: 'Cancel',
   attachmentsLargeTextPartsLimited:
     'The parts exceed the per-session limit, so only the first {count} were added.',
   attachmentsLargeTextTooLarge:
@@ -3537,6 +3546,9 @@ export const en = {
   changelogV2761Title: 'v2.7.61 · 2026-12',
   changelogV2761Import:
     'The confirm dialog for importing chat history (both replace and merge import, under Settings → Data management) gains an "Import options" section. 1) For chats with edited questions or regenerated answers, choose whether to import all branches (the default; switch between versions after importing) or only the branch currently shown. 2) Import only the most recently updated chats; leave empty for all, and the result states how many were left out. 3) Cap the messages kept per chat; leave empty for no limit. When the cap is exceeded the most recent messages are kept and the chat starts from a complete question. The branch switch is on by default (import all branches) and the other two are empty by default, so an unchanged import behaves as before.',
+  changelogV2780Title: 'v2.7.80 · 2026-12',
+  changelogV2780Documents:
+    'Document-cap dialog when adding files (issue #28): when a file would push the request past the server\'s 20 document blocks and the file is text-only, a dialog offers "combine into the message / keep as a document / cancel". Combining uses the existing inline channel — no document block, no upload, so the cap is not hit; keeping it as a document leaves behaviour unchanged (if the cap is still exceeded the keep-newest budget drops older attachments and says so); cancel leaves the file out of the draft. The pre-check matches request assembly exactly (current branch, pruning, rounds, compression cutoff, poison sidecars), images and already-inlined attachments cost 0 blocks and never trigger it, only over-limit files are read to decide whether they can be combined, .svg is an image by MIME and consumes no budget, and local models have no document blocks at all.',
   changelogV2779Title: 'v2.7.79 · 2026-12',
   changelogV2779Documents:
     'Request-level document cap: the server accepts at most 20 document blocks per request, and repeated references to the same file_id count separately. Attachments from earlier turns are re-sent on every request, so a 21st block rejected the whole turn (Too many documents: max 20 document blocks per request, got 21). The budget is now computed before blocks are assembled: older attachments stop producing document blocks, while question text, image blocks and inline-context bodies are untouched — so tool_use / tool_result pairing and the latest_reminder adjacency rule stay intact, and a turn that had nothing but attachments is omitted together with its answer instead of sending an empty content message. When the cap kicks in a toast reports how many older attachments were dropped and that the request still went out; nothing is shown when the limit is not hit. Image blocks and inline attachments do not consume this budget.',

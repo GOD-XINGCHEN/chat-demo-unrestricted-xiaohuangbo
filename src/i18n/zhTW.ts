@@ -2187,6 +2187,15 @@ export const zhTW: Record<keyof typeof zh, string> = {
   attachmentsLargeTextInlineHint:
     '目前：實驗性 1M 上下文模式 · 文字不經過文件解析，直接進入 prompt；超過 1M token 會拒絕新增。',
   requestDocumentsLimit: '請求裡的附件超過伺服器上限（最多 20 個文件塊），已自動省略較早的 {omitted} 個附件；本輪仍會照常送出。',
+  documentLimitDialogTitle: '附件會超過文件上限',
+  documentLimitDialogBody:
+    '加入後本輪請求會攜帶 {projected} 個文件塊，超過伺服器上限（{limit} 個）。其中 {count} 個純文字檔可以併入提問正文——併入後不產生文件塊，也不上傳。',
+  documentLimitDialogFiles: '涉及的檔案：',
+  documentLimitDialogNotInlineable:
+    '另有 {count} 個檔案不是純文字或體積過大，無法併入正文，仍會佔用文件塊。',
+  documentLimitDialogCombine: '併入提問正文',
+  documentLimitDialogKeep: '仍作為文件附件',
+  documentLimitDialogCancel: '取消',
   attachmentsLargeTextPartsLimited: '附件分片超過單會話上限，只添加了前 {count} 個分片。',
   attachmentsLargeTextTooLarge:
     '該檔案約 {tokens} token，超過 1M 上下文上限，請改用拆分模式或縮小檔案。',
@@ -3339,6 +3348,9 @@ export const zhTW: Record<keyof typeof zh, string> = {
   changelogV2761Title: 'v2.7.61 · 2026-12',
   changelogV2761Import:
     '設定 → 資料管理 → 匯入歷史對話（覆蓋匯入與追加合併）的確認框新增「匯入選項」：① 編輯過提問或重新生成過回答的對話，可選擇匯入全部分支（預設，匯入後可切換查看各版本）或只匯入目前顯示的分支；② 可只匯入最近更新的若干個對話，留空表示全部，未匯入的對話數會在結果中註明；③ 可限制單個對話最多保留的訊息數，留空表示不限制，超出時保留最近的訊息並從一條完整的提問開始。分支開關預設開啟（匯入全部分支），另外兩項預設留空；不改動時匯入結果與之前一致。',
+  changelogV2780Title: 'v2.7.80 · 2026-12',
+  changelogV2780Documents:
+    '接收附件時的文件上限選擇窗（issue #28）：加檔案會把請求推過伺服器 20 個 document 塊、且檔案是純文字時，彈窗讓你選「併入提問正文 / 仍作為文件附件 / 取消」。併入正文走既有內聯通道——不產生 document 塊、不上傳，上限不會被突破；仍作文件則行為不變（若仍超限由保新棄舊預算摘舊附件並提示）；取消則這個檔案不進草稿。預檢口徑與請求組裝完全一致（當前分支、裁剪、輪次、壓縮截止、投毒伴隨附件都算），圖片與已內聯附件佔 0 塊永不觸發；只有越線的檔案才讀正文判定可否併入；.svg 按 MIME 歸為圖片不佔預算；本地模型沒有 document 塊因此不彈。',
   changelogV2779Title: 'v2.7.79 · 2026-12',
   changelogV2779Documents:
     '請求級文件塊上限：伺服器每個請求最多 20 個 document 塊，而且同一 file_id 重複引用也單獨計數。歷史輪次裡的附件每一輪都會重新下發，所以攢到 21 個就會整輪被拒（Too many documents: max 20 document blocks per request, got 21）。現在組裝 block 之前先按「保新棄舊」算預算：超出的舊附件不再生成 document 塊，提問文字、圖片塊與直接放入上下文的正文一律不動，因此不會破壞 tool_use / tool_result 配對，也不違反 latest_reminder 的相鄰約束；一條提問若只有附件、附件又全被摘掉，會連同回答一起省略，不會發出空 content 的訊息。超限時彈一次輕提示說明省略了幾個較早的附件、本輪仍照常送出，沒超限不打擾。圖片塊與內聯附件不佔這份預算。',

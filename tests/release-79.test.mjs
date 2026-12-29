@@ -27,8 +27,13 @@ test('README 两个语言都有 2.7.79 条目', () => {
     const text = read(file)
     assert.ok(text.includes('2.7.79'), `${file} 缺少 2.7.79`)
     assert.ok(text.includes('3.140'), `${file} 的 2.7.79 条目要链到 §3.140`)
-    // 2.7.79 条目应排在 2.7.78 之前（新版本在前）
-    assert.ok(text.indexOf('2.7.79') < text.indexOf('2.7.78'), `${file} 版本顺序应为新版本在前`)
+    // 2.7.79 条目应排在 2.7.78 之前（新版本在前）。
+    // 只看「- **x.y.z**」条目行：整篇 indexOf 会被 APK 行和正文里顺带提到的版本号干扰
+    // （2.7.80 升版时踩到过——APK 行改成 2.7.80 后，这条断言就误判了）。
+    const entryLine = (version) =>
+      text.split('\n').findIndex((line) => line.startsWith(`- **${version}**`))
+    assert.ok(entryLine('2.7.79') >= 0, `${file} 缺少 2.7.79 条目行`)
+    assert.ok(entryLine('2.7.79') < entryLine('2.7.78'), `${file} 版本顺序应为新版本在前`)
   }
 })
 
@@ -39,7 +44,7 @@ test('发布说明存在且含三个语言块', () => {
   assert.match(text, /#27/)
 })
 
-test('三语更新日志键齐全，设置页分组置顶', () => {
+test('三语更新日志键齐全，设置页分组顺序正确', () => {
   for (const file of ['src/i18n/zh.ts', 'src/i18n/en.ts', 'src/i18n/zhTW.ts']) {
     const text = read(file)
     assert.ok(text.includes('changelogV2779Title:'), `${file} 缺少 changelogV2779Title`)
@@ -52,7 +57,13 @@ test('三语更新日志键齐全，设置页分组置顶', () => {
   }
   const dialog = read('src/components/settings/SettingsDialog.tsx')
   const groups = [...dialog.matchAll(/title: '(changelogV27\d+Title)'/g)].map((m) => m[1])
-  assert.equal(groups[0], 'changelogV2779Title', '设置页更新日志首项应是 2.7.79')
+  // 只锁相对顺序：「首项是当前最新版本」由当期发布锁负责（release-80 断言 2.7.80 置顶），
+  // 否则每次升版本都要回来改这条（2.7.80 升版时踩到过）。
+  assert.ok(groups.includes('changelogV2779Title'), '设置页要有 2.7.79 分组')
+  assert.ok(
+    groups.indexOf('changelogV2779Title') < groups.indexOf('changelogV2778Title'),
+    '设置页更新日志顺序应为新版本在前'
+  )
   assert.ok(dialog.includes("items: ['changelogV2779Documents']"))
 })
 
